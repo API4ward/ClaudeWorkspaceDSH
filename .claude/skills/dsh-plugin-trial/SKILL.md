@@ -14,6 +14,6 @@ description: Use to run the working DSH plugin for real — dshw run installs th
 4. **插件页确认 Running**：Plugins → Installed plugins → 点开插件 → Components 显示 `N total · N running`。不是 Running = 缺 inject 的提供方，回去查 `inject`。
 5. 按 DESIGN.md 第 7 节逐条验收：页面、`@` 菜单、让 agent 用工具、改配置、错误路径。
 6. 结果和问题记 NOTES.md；问题回到 `/dshw-build`。
-7. 收尾：`bin/dshw stop`（除非用户要留着看）。`bin/dshw logs` 看日志。
+7. 收尾：`bin/dshw stop`（除非用户要留着看）。`bin/dshw logs` 看日志。停了以后可 `bin/dshw clean` 清空 `.dshw/tmp`。
 
 端口冲突改 `plugin.env` 的 `PORT`；对外访问（如 tailnet）改 `workspace.local.env` 的 `RUN_HOST`。

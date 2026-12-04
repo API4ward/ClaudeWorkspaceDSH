@@ -41,7 +41,7 @@ bin/dshw build [--no-test] [--no-pack]
 bin/dshw run      # 同版本 npm dsh、隔离 DSH_HOME（.dshw/run/homes/<w>，仓库内），重新安装 bundle tarball，打印带 token 的地址
 ```
 
-按 `dsh-plugin-trial` 技能在内置浏览器里验收；看完 `bin/dshw stop`。
+按 `dsh-plugin-trial` 技能在内置浏览器里验收；看完 `bin/dshw stop`。`.dshw/tmp`（构建、测试、试跑共用的 TMPDIR）变大时，在没有构建和试跑运行时 `bin/dshw clean`。
 
 ## 4. 报告
 

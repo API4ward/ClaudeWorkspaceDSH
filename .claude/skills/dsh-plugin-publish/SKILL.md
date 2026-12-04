@@ -34,7 +34,7 @@ dsh-market（以及 dshmarket.com 等商店）读的是 [awesome-dsh-plugin](htt
 5. **建仓库并推送**（⏸ 用户同意）：`gh repo create <owner>/<repo> --public --source <目录> --push`，加 topic：`gh repo edit <owner>/<repo> --add-topic dsh-plugin --add-topic deepseek-harness`。
 6. **发 Release**（⏸ 用户同意）：`gh release create v<版本> <dist>/<scope>-dsh-<bundle>-<版本>.tgz --repo <owner>/<repo> --title v<版本> --notes "…"`。
 7. **在干净 profile 里验证安装**：`bin/dshw run` 用的是本机 tarball，这里要验证用户的装法——`DSH_HOME=$(mktemp -d .dshw/tmp/verify-XXXX) node_modules/.bin/dsh plugin --profile web add <scope>/dsh-<bundle>`，确认装上后再继续。
-8. **生成条目**：等仓库满 1 天后 `bin/dshw market <name>` → `plugins/<w>/market/<owner>__<repo>--packages-<bundle>.yml`。核对描述属实、分类合适。
+8. **生成条目**：等仓库满 1 天后 `bin/dshw market <name>` → `plugins/<w>/market/<owner>__<repo>--packages-<bundle>.yml`（生成物，gitignore，不提交本仓库；要改就改 plugin.env 后重新生成）。核对描述属实、分类合适。
 9. **提交 PR**（⏸ 用户同意）：fork awesome-dsh-plugin（本地 clone 放 `.dshw/release/awesome-dsh-plugin`），只加这一个文件（不要改 README，它们是生成的）；本地可在 fork 里 `npm ci && node scripts/generate-readme.mjs` 自查。PR 标题如 `Add <owner>/<repo>#<bundle>`，正文一两句说明插件做什么。被打 `held: author` 时按评论改，推到同一分支并留一条评论。
 
 完成后 `bin/dshw set <name> STATUS released`（PR 为 `review`），NOTES.md 记版本、渠道、npm 包、发布仓库、Release 和市场 PR 链接。

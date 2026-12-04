@@ -542,6 +542,24 @@ cmd_stop() {
 
 cmd_logs() { load "${1:-}"; tail -n "${2:-80}" "$(logf)"; }
 
+# ---------- clean -------------------------------------------------------------------
+
+# 清空 .dshw/tmp（TMPDIR：node 编译缓存、tsx、测试临时文件），只动这一个目录。
+# dshw run 的 dsh 进程也用它，所以有试跑在运行时拒绝；正在跑的 build/check 无法检测，由调用方保证。
+cmd_clean() {
+  local tmp="$STATE/tmp" f pid live=()
+  [ "$(cd "$tmp" && pwd -P)" = "$(cd "$WS" && pwd -P)/.dshw/tmp" ] || die "临时目录不在 $WS/.dshw/tmp，拒绝清理"
+  for f in "$RUN_DIR"/*.pid; do
+    [ -f "$f" ] || continue
+    pid=$(cat "$f")
+    if kill -0 "$pid" 2>/dev/null; then live+=("$(basename "$f" .pid)（pid ${pid}）"); fi
+  done
+  [ ${#live[@]} -eq 0 ] || die "有试跑在运行：${live[*]}；先 dshw stop <name>"
+  info ".dshw/tmp 清理前 $(du -sh "$tmp" | cut -f1)"
+  find "$tmp" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  info ".dshw/tmp 清理后 $(du -sh "$tmp" | cut -f1)"
+}
+
 cmd_docs() {
   local q=${1:-}
   if [ -z "$q" ]; then ls "$WS/docs" "$WS/docs/dsh"; return; fi
@@ -575,6 +593,9 @@ dshw — DSH 插件工作间（完整指南：docs/guide.md）
   试跑
   dshw run | stop | logs [name]               同版本 npm dsh 在隔离 DSH_HOME（.dshw/run/homes/<name>）里装 tarball 并启动
 
+  清理
+  dshw clean                                  清空 .dshw/tmp（构建/测试/试跑的临时文件和 node 编译缓存）；有试跑在运行时拒绝
+
   dshw docs <关键词>
 EOF
 }
@@ -601,6 +622,7 @@ case $cmd in
   run) cmd_run "$@" ;;
   stop) cmd_stop "$@" ;;
   logs) cmd_logs "$@" ;;
+  clean) cmd_clean ;;
   docs) cmd_docs "$@" ;;
   help|-h|--help) usage ;;
   *) usage; exit 1 ;;

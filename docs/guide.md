@@ -60,7 +60,7 @@ plugins/<name>/dist/dsh-<版本>/*.tgz ──► 试跑：同版本 npm dsh + �
 ```
 workspace.env           DSH 版本、包所有者、试跑设置（本机覆盖：workspace.local.env）
 DSH/                    下载的 DSH 源码（.gitignore；bin/dshw dsh fetch|status|reset）
-plugins/<name>/         plugin.env、DESIGN.md、NOTES.md、packages/、dist/dsh-<版本>/；发布素材 assets/（截图、图标）、market/（dsh-market 条目）
+plugins/<name>/         plugin.env、DESIGN.md、NOTES.md、packages/、dist/dsh-<版本>/；发布素材 assets/（截图、图标，提交）、market/（dsh-market 条目，`dshw market` 生成，gitignore）
 bin/dshw                流水线 CLI（bin/dshw help）；dshw-sync.py、dshw-pack.py、dshw-hook.py
 templates/packages/     新插件各类包的骨架；templates/DESIGN.md、NOTES.md
 docs/cheatsheet.md      概念速查：带标注的截图（cheatsheet/ 里是图和重拍脚本）
@@ -83,6 +83,7 @@ bin/dshw pack [--local] [--version X]
 bin/dshw export [--to <dir>]    # 发布仓库（上架 dsh-market 用；默认 .dshw/release/<repo>）
 bin/dshw market                 # 生成 dsh-market 条目
 bin/dshw run | stop | logs
+bin/dshw clean                  # 清空 .dshw/tmp（临时文件、node 编译缓存）；有试跑在运行时拒绝
 ```
 
 ## 版本与兼容
