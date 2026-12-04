@@ -1,0 +1,13 @@
+.DS_Store
+node_modules/
+lib/
+dist/
+*.tsbuildinfo
+workspace.local.env
+plugins/*/plugin.env.tmp
+workspace.env.tmp
+plugins/*/dist/
+# 下载的 DSH 源码（dshw dsh fetch），不是本工作间的代码
+/DSH/
+# 当前 working plugin 等本机状态
+/.dshw/

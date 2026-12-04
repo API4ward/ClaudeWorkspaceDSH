@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/calc/README.md
+/:
+  en: efe71fd7d0689ea2
+  zh: bae9626898dfb37b
+/deepseek-ai-dsh-calc:
+  en: 4dc5dae3705fa4f3
+  zh: 7d1226e4510e085d
+/deepseek-ai-dsh-calc/summary:
+  en: b605780eb9b0b95b
+  zh: c06c5eea6ad990f6
+/deepseek-ai-dsh-calc/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 4ebceb2533647b32
+/deepseek-ai-dsh-calc/use-this-package:
+  en: f515ad111a0f7485
+  zh: 8b8a8b2a41076fc2
+/deepseek-ai-dsh-calc/use-this-package/configuration:
+  en: f75583e09fddff9a
+  zh: 8faa573ba273ca06
+/deepseek-ai-dsh-calc/use-this-package/expressions:
+  en: f75507cbfdd3a04b
+  zh: 0e20a901d02056b8
+/deepseek-ai-dsh-calc/use-this-package/service-api:
+  en: 16498e6279946d09
+  zh: 2dc0d29d8cbc7009
+/deepseek-ai-dsh-calc/understand-the-implementation:
+  en: 0956d5ecc3e75229
+  zh: 83d52c2cc4c63fde
+/deepseek-ai-dsh-calc/further-exploration:
+  en: 9953dda4f7d7da4a
+  zh: 4338b1dbf836f333
+/deepseek-ai-dsh-calc/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-calc/model-experience/the-calc-mention:
+  en: 28da9d472323da70
+  zh: f707d6a07301b50b
+/deepseek-ai-dsh-calc/model-experience/the-calc-mention/what-the-model-sees:
+  en: cc6ad993dc97a9e3
+  zh: fbd3c9568afc0a4c
+/deepseek-ai-dsh-calc/model-experience/the-calc-mention/what-the-model-sees/context-message:
+  en: 0d9a4c640c44ade0
+  zh: f9b22ed80d05d6d6
+/deepseek-ai-dsh-calc/model-experience/the-calc-mention/token-effect:
+  en: 97ad659ba400970d
+  zh: 7ac024de223496e3
+/deepseek-ai-dsh-calc/model-experience/the-calc-mention/kv-cache-effect:
+  en: 65dae5197b0abc46
+  zh: 725a35284edc06b8
+/deepseek-ai-dsh-calc/known-limitations-and-deferred-work:
+  en: 4df3e33bd009c2e6
+  zh: 3af1da8e643abda5
+/deepseek-ai-dsh-calc/known-limitations-and-deferred-work/dev-note:
+  en: eed3fb348fdf3184
+  zh: a862fe29146f57fb

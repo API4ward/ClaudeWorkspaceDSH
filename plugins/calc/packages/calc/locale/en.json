@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Calculator",
+    "description": "Keeps the global expression, its result, and history, and gives them to the model when a message mentions @calc."
+  }
+}

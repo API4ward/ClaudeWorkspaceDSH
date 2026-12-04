@@ -1,0 +1,8 @@
+# Calculator. Enable or disable it in Plugins; the rows load only while the profile selects this bundle.
+- insert:
+    - id: calc
+      name: '@deepseek-ai/dsh-calc'
+    - id: tool-calc
+      name: '@deepseek-ai/dsh-tool-calc'
+    - id: client-calc
+      name: '@deepseek-ai/dsh-client-calc'

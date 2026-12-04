@@ -1,0 +1,10 @@
+# 工作间根只安装试跑用的 dsh 运行时（版本 = workspace.env 的 DSH_VERSION，`dshw init`/`dshw dsh fetch` 维护）。
+# 插件不是这里的包：它们在 ./DSH（下载的 DSH 源码）里构建。
+packages: []
+
+# dsh CLI 依赖树里需要运行安装脚本的包（终端、FFI、子进程原生模块）。只加 DSH 官方依赖树里的包。
+allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': true
+  koffi: true
+  node-pty: true
+  protobufjs: true

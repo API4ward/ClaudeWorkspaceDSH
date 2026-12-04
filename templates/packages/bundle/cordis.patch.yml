@@ -1,0 +1,3 @@
+# __TITLE_EN__. Enable or disable it in Plugins; the rows load only while the profile selects this bundle.
+- insert:
+__PATCH_ROWS__

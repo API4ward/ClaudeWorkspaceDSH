@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "计算器",
+    "description": "加减乘除计算器页面；在对话里用 @calc 让 agent 读取或修改算式。"
+  }
+}

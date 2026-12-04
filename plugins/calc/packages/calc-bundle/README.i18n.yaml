@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/calc-bundle/README.md
+/:
+  en: eb6749a4a303bbd0
+  zh: 389cd5ebfa45996c
+/deepseek-ai-dsh-calc-bundle:
+  en: 84e9c3b4728bae5b
+  zh: c208fb7e01c7a3f1
+/deepseek-ai-dsh-calc-bundle/summary:
+  en: f3fd788c46d767de
+  zh: 1800aa7bf0aa2b69
+/deepseek-ai-dsh-calc-bundle/table-of-contents:
+  en: 4e53164159b5ce41
+  zh: 873b9681fd7b353b
+/deepseek-ai-dsh-calc-bundle/use-this-package:
+  en: 325d59ae0215c006
+  zh: b1671006c8bc2dfc
+/deepseek-ai-dsh-calc-bundle/model-experience:
+  en: 38799528af7e55ab
+  zh: 517a557acb64ca0e
+/deepseek-ai-dsh-calc-bundle/model-experience/kv-cache-effect:
+  en: 91a2ba2473b687d4
+  zh: 8463efe439e1dd31
+/deepseek-ai-dsh-calc-bundle/known-limitations-and-deferred-work:
+  en: 708b90dfc6c8f14c
+  zh: f8f43fa13faad4e6
+/deepseek-ai-dsh-calc-bundle/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: bf458931352ca2bf

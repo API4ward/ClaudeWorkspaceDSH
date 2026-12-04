@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "计算器工具",
+    "description": "让 agent 用 calc_read 与 calc_set_expression 读取和修改计算器算式。"
+  }
+}

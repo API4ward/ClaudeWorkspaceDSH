@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-calc/README.md
+/:
+  en: 7ba9d0cae0dbb3c5
+  zh: 9675494d54b5df33
+/deepseek-ai-dsh-client-calc:
+  en: 6770fea34603b61a
+  zh: c2285eb1359f47b0
+/deepseek-ai-dsh-client-calc/summary:
+  en: d19d0be312408420
+  zh: dc89aba7221c608f
+/deepseek-ai-dsh-client-calc/table-of-contents:
+  en: f3eaa8e9b418b43a
+  zh: c2b9e5c5a00fb348
+/deepseek-ai-dsh-client-calc/use-this-package:
+  en: e0513b16709fab23
+  zh: c34b832af31fdfbd
+/deepseek-ai-dsh-client-calc/further-exploration:
+  en: 70536b8f968a4d00
+  zh: 2c71ea7cbcabe7c6
+/deepseek-ai-dsh-client-calc/model-experience:
+  en: 1c9d5fc0bc28e278
+  zh: 43546a9de7d15c58
+/deepseek-ai-dsh-client-calc/model-experience/kv-cache-effect:
+  en: 590f3094cb5132d3
+  zh: 00616b3f213a136a
+/deepseek-ai-dsh-client-calc/known-limitations-and-deferred-work:
+  en: 3623543707f94cee
+  zh: f5e1202f679ef01f
+/deepseek-ai-dsh-client-calc/known-limitations-and-deferred-work/dev-note:
+  en: 5c1240654771b9f1
+  zh: b7fdb383e3782ec2

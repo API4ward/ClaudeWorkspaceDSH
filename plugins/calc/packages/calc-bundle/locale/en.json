@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Calculator",
+    "description": "A calculator page for basic arithmetic; mention @calc in a chat to let the agent read or change the expression."
+  }
+}

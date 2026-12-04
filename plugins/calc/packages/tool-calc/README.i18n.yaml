@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/tool-calc/README.md
+/:
+  en: f3263251f4a09dda
+  zh: 400e404d6463b11c
+/deepseek-ai-dsh-tool-calc:
+  en: 6019e9554ee797ca
+  zh: f639a48d32a0b2f7
+/deepseek-ai-dsh-tool-calc/summary:
+  en: b2491c97385afaa1
+  zh: 6c284ee042f80c70
+/deepseek-ai-dsh-tool-calc/table-of-contents:
+  en: 35291ef202af40d0
+  zh: 3bfc39a9cd3c30fa
+/deepseek-ai-dsh-tool-calc/use-this-package:
+  en: 7258c42de383f0e0
+  zh: 695723cbf1769072
+/deepseek-ai-dsh-tool-calc/further-exploration:
+  en: d9846a4298407aab
+  zh: 0bed949dbdefe3bb
+/deepseek-ai-dsh-tool-calc/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-calc/model-experience/the-calculator-tools:
+  en: c42ef3451685dbeb
+  zh: 181b7c9eab1094eb
+/deepseek-ai-dsh-tool-calc/model-experience/the-calculator-tools/what-the-model-sees:
+  en: 3fa6f0d3608ae3e7
+  zh: 45270bfb4d349484
+/deepseek-ai-dsh-tool-calc/model-experience/the-calculator-tools/what-the-model-sees/result-text:
+  en: dd33ab136487729b
+  zh: 2513233a1094db8c
+/deepseek-ai-dsh-tool-calc/model-experience/the-calculator-tools/token-effect:
+  en: 1a60bdb9d4267d6b
+  zh: 55940afa07da7c2b
+/deepseek-ai-dsh-tool-calc/model-experience/the-calculator-tools/kv-cache-effect:
+  en: 60dabe66e61ffa85
+  zh: 5d3c3e0bc8d482b6
+/deepseek-ai-dsh-tool-calc/known-limitations-and-deferred-work:
+  en: ab5bfe59032d2b03
+  zh: 994ebf058e1ec914
+/deepseek-ai-dsh-tool-calc/known-limitations-and-deferred-work/dev-note:
+  en: c260cf770848cf7d
+  zh: be352c62c4873c57

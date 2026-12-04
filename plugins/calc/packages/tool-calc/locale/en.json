@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Calculator tools",
+    "description": "Lets agents read and replace the calculator expression with calc_read and calc_set_expression."
+  }
+}

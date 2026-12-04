@@ -1,0 +1,17 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect x="7" y="4" width="22" height="28" rx="4" fill="url(#calc-body)" />
+  <rect x="10.5" y="7.5" width="15" height="6" rx="1.5" fill="#EAF2FF" />
+  <g fill="#FFFFFF">
+    <rect x="10.5" y="17" width="4" height="3.5" rx="1" />
+    <rect x="16" y="17" width="4" height="3.5" rx="1" />
+    <rect x="10.5" y="22" width="4" height="3.5" rx="1" />
+    <rect x="16" y="22" width="4" height="3.5" rx="1" />
+  </g>
+  <rect x="21.5" y="17" width="4" height="8.5" rx="1" fill="#FFC65C" />
+  <defs>
+    <linearGradient id="calc-body" x1="7" y1="4" x2="29" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6F8CF0" />
+      <stop offset="1" stop-color="#3E58D6" />
+    </linearGradient>
+  </defs>
+</svg>
