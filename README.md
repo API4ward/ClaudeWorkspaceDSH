@@ -9,10 +9,10 @@
 在这个目录里启动 Claude Code，然后：
 
 ```
-/help                               使用指南
-/create <plugin> <description>      新插件（第一次会先请你设置 DSH 版本和包所有者）
-/resume <plugin>                    继续开发已有插件
-/build [run]                        构建、测试、打包（run：再试跑）
+/dshw-help                               使用指南
+/dshw-create <plugin> <description>      新插件（第一次会先请你设置 DSH 版本和包所有者）
+/dshw-resume <plugin>                    继续开发已有插件
+/dshw-build [run]                        构建、测试、打包（run：再试跑）
 ```
 
 不经 Claude 也能用 CLI：

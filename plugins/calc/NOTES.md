@@ -39,8 +39,19 @@ calc 是本工作间的示例插件。下面只记现行流程（在 `./DSH` 里
 - 同类问题：`--dsw-alias-border-selected` 在 0.2.1 也不存在（聚焦框无色），改为 `var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary))`。
 - 重新 `bin/dshw build calc`：44 个测试通过；截图确认“=”可见。
 
-## 待查
+## 2026-12-04 查明：第一次点侧栏不切换
 
-- 启动后第一次点侧栏“计算器”不切换主区，切到别的页面再点就正常（0.2.1-rc.5、0.2.2-rc.5 都有）。原因未查。
-- agent 读写和 `@calc` 注入只由脚本化模型的 agent-loop 测试验证，还没用真实模型试跑（DESIGN.md 第 7 节第 2、3 条）。
-- npm 上还没有 `@api4ward` 组织，发 npm 前要先创建。
+- 不是插件的问题。试跑 home 里没有 API key 时，dsh 启动后弹出 “Get started”（登录 / 添加 API Key）对话框；它的遮罩盖住侧栏，第一次点击只是关掉对话框。
+- 验证：Playwright 点击被遮罩 `_mask_*` 拦截；带 `DEEPSEEK_API_KEY`（模拟模型）启动后没有对话框，页面加载后立即点“计算器”就能切换。
+- 试跑时要么配好 key，要么先关掉对话框。
+
+## 2026-12-04 真实模型试跑
+
+- 用户用自己的 DeepSeek key 试跑过 `@calc` 和 agent 改算式（第 7 节第 2、3 条），通过。
+- npm 用用户账号 `api4ward` 发布，`@api4ward` 是用户 scope，不需要组织。
+
+## 2026-12-04 发布 0.1.0
+
+- 发布仓库 https://github.com/API4ward/dsh-calc（topic dsh-plugin、deepseek-harness），Release v0.1.0 附 `api4ward-dsh-calc-bundle-0.1.0.tgz`。
+- 市场条目已生成：`market/API4ward__dsh-calc--packages-calc-bundle.yml`；仓库 2026-12-05 11:15 UTC 满 1 天后才能提 PR。
+- npm：`npm publish` 被拒（E403），账号 `api4ward` 没开 2FA。开 2FA 后由用户发布四个包（先 calc、tool-calc、client-calc，最后 calc-bundle）。

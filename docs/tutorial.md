@@ -20,7 +20,7 @@ DSHW 把这些处理成一套固定流程，交给 Claude Code 执行。
 | | |
 |:--|:--|
 | **按指定版本在 DSH 源码里构建** | 把你选的 DSH 版本下载到 `./DSH`，插件同步进去，用 DSH 自己的工具链构建、测试、lint，再打成你自己 npm scope 下的 tarball。`engines.dsh` 会限定能安装的 DSH 版本。 |
-| **四个命令** | `/create <插件> <描述>`、`/resume <插件>`、`/build [run]`、`/help`。另有提案、实现、测试、试跑、发布、查扩展点等专题技能。 |
+| **四个命令** | `/dshw-create <插件> <描述>`、`/dshw-resume <插件>`、`/dshw-build [run]`、`/dshw-help`。另有提案、实现、测试、试跑、发布、查扩展点等专题技能。 |
 | **开发模式** | 一次只开发一个插件。钩子把 Claude 的编辑限制在这个插件的目录里，`./DSH` 任何时候都不允许手改。 |
 | **试跑** | 用同版本的 npm dsh，在独立的 `DSH_HOME` 里安装 tarball 并启动，不影响你自己的 `~/.dsh`。 |
 | **上架插件市场** | 导出一个发布仓库，生成 dsh-market 条目。每个包的 README 会带上 “Made with DSHW” 徽章。 |
@@ -36,12 +36,12 @@ cd ClaudeWorkspaceDSH
 claude
 ```
 
-## 第一步：/create
+## 第一步：/dshw-create
 
 在 Claude Code 里输入：
 
 ```
-/create calc 一个加减乘除计算器页面，agent 可以通过 @calc 读取和修改算式
+/dshw-create calc 一个加减乘除计算器页面，agent 可以通过 @calc 读取和修改算式
 ```
 
 第一次运行时，Claude 会先请你确认两项设置：
@@ -64,10 +64,10 @@ claude
 
 > 模板是按较新的 DSH 写的。如果你选的是旧版本，Claude 会先构建一次，把模板代码改成 `./DSH` 里实际存在的 API。比如 0.2.1 没有 `dsh-error` 包，`HarnessError` 要从 `dsh-llm` 导入。
 
-## 第二步：/build
+## 第二步：/dshw-build
 
 ```
-/build
+/dshw-build
 ```
 
 这一步依次做：
@@ -82,7 +82,7 @@ claude
 ## 第三步：试跑
 
 ```
-/build run
+/dshw-build run
 ```
 
 工作间会在独立的 `DSH_HOME` 里安装插件并启动 dsh，Claude 打开浏览器，按 DESIGN.md 里的验收标准逐条检查。
@@ -106,18 +106,18 @@ claude
 要让别人能在 dsh-market（插件商店）里找到并安装你的插件，按 `dsh-plugin-publish` 技能的流程走：
 
 1. `bin/dshw set calc DIST_REPO https://github.com/<你>/dsh-calc`，然后打包并发布到 npm。
-2. `bin/dshw export calc --to ../dsh-calc`：导出发布仓库，里面有打包后的各个包、带安装说明和 “Made with DSHW” 徽章的 README、LICENSE，以及商店用的截图清单。
+2. `bin/dshw export calc`：导出发布仓库（默认在工作间内的 `.dshw/release/dsh-calc`），里面有打包后的各个包、带安装说明和 “Made with DSHW” 徽章的 README、LICENSE，以及商店用的截图清单。
 3. 建仓库、加 `dsh-plugin` topic、发 GitHub Release 并附上 bundle 的 tarball。
 4. `bin/dshw market calc`：按 awesome-dsh-plugin 的投稿规则生成条目 yml，然后提 PR。
 
 发 npm、推送、开 PR 这些对外动作，Claude 每一步都会先问你。
 
-## 第五步：/resume
+## 第五步：/dshw-resume
 
 下次回来继续开发：
 
 ```
-/resume calc
+/dshw-resume calc
 ```
 
 Claude 会读插件的 DESIGN.md 和 NOTES.md，汇报上次做到哪、有哪些待办，然后再动手。

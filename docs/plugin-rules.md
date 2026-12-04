@@ -36,7 +36,7 @@
 ## 5. Remote 与客户端
 
 - 一个错误类 `RemoteError('<ns>/<reason>', msg, details)`，代码在 `RemoteErrorDetailsMap` 里声明；不造错误类家族。（remote-api §5）
-- `@Remote` 方法参数必填、具名，`signal` 放最后；签名改动后 `/build` 会重新生成 typert（DSH 的 `build:artifacts`）。Remote 方法不能和 `RemoteNamespaceService` 成员重名（`remove`、`has`、`name`…）。（remote-api §1–2、§6）
+- `@Remote` 方法参数必填、具名，`signal` 放最后；签名改动后 `/dshw-build` 会重新生成 typert（DSH 的 `build:artifacts`）。Remote 方法不能和 `RemoteNamespaceService` 成员重名（`remove`、`has`、`name`…）。（remote-api §1–2、§6）
 - 客户端 `RemoteResult` 不会 reject：按 `result.ok` 和 `code` 分支。流句柄要么迭代要么 dispose。（remote-api §7）
 - 页面在 `./DSH` 里用 DSH 自己的预设（`packages/client/tsdown.client.ts`）构建，产物是 `lib/client.js`（`window.__ModuleLoader__.load({ id, factory })`）。浏览器里 `require` 只能拿到 shell 的模块表（react、react-dom、zod、cordis、dsh-client-store、dsh-client-ui-slots、dsh-client-ui-primitives…）加包自己的 `dsh.client.external`；跨插件的 `@deepseek-ai/*` 值导入构建时报错。npm 版 DSH 没有这个预设、Typert 生成器和测试辅助，不能用来构建（2026-12-04 试过，靠补丁勉强通过，已放弃）。（client-ui §1）
 - UI 文案全部走 locale（语言集合跟 `./DSH` 的 `LOCALE_IDS`：0.2.1 是 zh、en；较新版本 8 种），英文句首大写；只用 `--dsw-alias-*` 样式 token、CSS Modules、`ui-primitives`。（client-ui §7、§9）
@@ -57,7 +57,8 @@
 
 ## 8. 工作间踩过的坑
 
-- **试跑不要共用 `~/.dsh`。** profile 的 `package.json` 记着装过的 bundle 及其路径；别的 checkout 用同一个 profile 启动会加载这些旧包并报错。`dshw run` 给每个插件独立的 `DSH_HOME`（`$RUN_DIR/homes/<name>`）。
+- **试跑不要共用 `~/.dsh`。** profile 的 `package.json` 记着装过的 bundle 及其路径；别的 checkout 用同一个 profile 启动会加载这些旧包并报错。`dshw run` 给每个插件独立的 `DSH_HOME`（`$RUN_DIR/homes/<name>`，默认 `.dshw/run/homes/<name>`，在仓库内）。
+- **试跑不要在系统“文稿”目录建默认 Workspace。** DSH 首次启动会在 `<Documents>/deepseek-harness/default-workspace` 建默认 Workspace（`workspace-controller` 的 `documentsDirectory` 可改）；`dshw run` 用 `--patch` 把它改到试跑的 `DSH_HOME/documents`。
 - **插件源码不能放进工作间根的 pnpm workspace**：`workspace:*` 依赖只在 `./DSH` 里能解析；工作间根的 `pnpm-workspace.yaml` 不收任何包，只装试跑用的 dsh。
 - **同步用 rsync 拷贝，不用软链**：TypeScript 按真实路径解析 tsconfig 的 `../../../`，软链进 DSH 的包会编译失败（`bin/dshw-sync.py`）。
 - **oxlint**：没有 `await` 的 `async` 函数报 `require-await`，改成返回 `Promise.resolve(...)`；箭头函数简写返回 void 表达式报 `no-confusing-void-expression`；单行不超过 140 字符。
@@ -65,7 +66,7 @@
 - **`DomainGlobal.set` 在写入持久化之前不更新内存值**：并发修改会互相覆盖；服务自己保留最后提交的状态再统一提交。（sessions-and-persistence §7）
 - **`pnpm link` 的 peer 警告**：`dsh plugin add <本地目录>` 会提示链接包的 peer 不从目标 `node_modules` 解析。这是预期行为——运行时 dsh 用自己安装里的同名包满足 peer（packaging-and-distribution §5），插件页显示 Running 即正常。
 - **放在 `packages/experimental/` 时**，每个包目录都要登记到 `scripts/experimental-package-policy.ts` 的 `EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS`，否则 `build:artifacts` 报 “client bundle isolation (…): experimental input …”（`dshw sync` 自动登记）。正式组（非 experimental）的发布包不能依赖实验包（DSH 的 `packages/experimental/AGENTS.md`）。
-- **向上游提 PR 时的文档门禁**（`pnpm run doc-sync`，`/build` 不跑）：新 ctx 服务要进 `gen-cordis-catalog.ts` 的 `SERVICE_PAGE`，服务方法签名里的类型进 `LINK_MAP`（路径相对 `docs/subsystems/`，写 `../../packages/...`）；`gen-doc-graphs.ts` 的 `SERVICE_ROLES`；工具包进 `gen-tool-catalog.ts` 的 `TOOL_PACKAGES`。生成器只写英文的 `docs/capability-seams.md`、`docs/tool-catalog.md`，中文版要手工同步后 `verify-translation-pairing --write <pair>`。包 README 的 Model Experience 有固定格式（逐字文本用 `##### 标题` + `markdown` 代码块；页面/bundle 包写 “Indirectly, through …” 加 KV Cache 段），中文标题用 概述 / 使用方式 / 实现机制 / 进一步阅读 / 开发备注，bundle 包 `kind: "package-bundle"`。新 `MessageSourceMap` kind 用 `pnpm run persistence-changes --record <id> --prose <json> --decision same-version` 记录。
+- **向上游提 PR 时的文档门禁**（`pnpm run doc-sync`，`/dshw-build` 不跑）：新 ctx 服务要进 `gen-cordis-catalog.ts` 的 `SERVICE_PAGE`，服务方法签名里的类型进 `LINK_MAP`（路径相对 `docs/subsystems/`，写 `../../packages/...`）；`gen-doc-graphs.ts` 的 `SERVICE_ROLES`；工具包进 `gen-tool-catalog.ts` 的 `TOOL_PACKAGES`。生成器只写英文的 `docs/capability-seams.md`、`docs/tool-catalog.md`，中文版要手工同步后 `verify-translation-pairing --write <pair>`。包 README 的 Model Experience 有固定格式（逐字文本用 `##### 标题` + `markdown` 代码块；页面/bundle 包写 “Indirectly, through …” 加 KV Cache 段），中文标题用 概述 / 使用方式 / 实现机制 / 进一步阅读 / 开发备注，bundle 包 `kind: "package-bundle"`。新 `MessageSourceMap` kind 用 `pnpm run persistence-changes --record <id> --prose <json> --decision same-version` 记录。
 - **CI 覆盖率是 src 逐文件 100%**：客户端入口（导入生成的 Remote）按仓库惯例在 `vitest.config.ts` 排除并写原因；只有缺陷才会走到的分支用 `/* v8 ignore next -- 原因 */`。
 - **页面按键要串行**：每次按键基于“当前显示的快照”计算再发 Remote，快速连按会丢键（试跑里 `12+3×4` 变成 `234`）。把编辑排队，每个编辑在前一个应答之后基于最新状态计算，并丢弃比已显示状态旧的 watch 帧。
 - **改存储格式要升存储域版本**：0.2.1 里存储域读到不符合 schema 的旧记录会让 dsh 整个启动失败（`fatal load failure: DomainError … stored global does not match its schema`）。改了持久化字段就升 domain version 并写迁移；试跑 home 里有旧数据时改名留存再试。（calc，2026-12-04）

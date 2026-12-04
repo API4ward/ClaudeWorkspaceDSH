@@ -7,7 +7,7 @@ description: Use while writing a DSH plugin's code in plugins/<working>/packages
 
 **先读 `docs/plugin-rules.md`**，再按要写的东西读 `docs/dsh/`（索引 `docs/dsh/README.md`）。API 以 `./DSH`（当前 `DSH_VERSION` 的源码）为准：类型、扩展点和同类包都在那里核对，不凭印象写。`./DSH/AGENTS.md`、`./DSH/packages/AGENTS.md` 的规则适用于插件包。
 
-只改 `plugins/<working>/`；`./DSH` 里的副本由 `/build` 同步，改了也会被覆盖。
+只改 `plugins/<working>/`；`./DSH` 里的副本由 `/dshw-build` 同步，改了也会被覆盖。
 
 ## 顺序
 
@@ -19,7 +19,7 @@ description: Use while writing a DSH plugin's code in plugins/<working>/packages
 6. **插件页与 README**：`locale/*.json` 的 `meta`；README 写安装、配置表、模型体验（看到什么 / Token / KV cache）、兼容性。
 7. **bundle patch**：行有显式 `id`；默认配置写在行的 `config:` 里。
 
-每完成一步跑一次 `/build`（只看测试：`bin/dshw sync && bin/dshw check`）。
+每完成一步跑一次 `/dshw-build`（只看测试：`bin/dshw sync && bin/dshw check`）。
 
 ## 参考实现
 

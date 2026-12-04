@@ -16,6 +16,11 @@ source "$WS/workspace.env"
 DSHW_CREDIT_URL=${DSHW_CREDIT_URL-https://github.com/API4ward/ClaudeWorkspaceDSH}
 DSH="$WS/DSH"
 STATE="$WS/.dshw"
+RUN_DIR=${RUN_DIR:-$STATE/run}
+# 工作间只在仓库内写文件：构建、测试和试跑的临时文件放 .dshw/tmp（gitignore），不用系统临时目录。
+# 仓库外只有：pnpm 的全局 store（包缓存，pnpm 默认行为）、网络（下载 DSH、npm 包），以及用户确认过的发布动作。
+mkdir -p "$STATE/tmp"
+export TMPDIR="$STATE/tmp"
 
 die() { echo "dshw: $*" >&2; exit 1; }
 info() { echo "› $*"; }
@@ -94,8 +99,8 @@ locales() { sed -n "s/^export const LOCALE_IDS = \[\(.*\)\] as const/\1/p" "$DSH
 
 require_dsh() {
   local have; have=$(dsh_tree_version || true)
-  [ -n "$have" ] || die "./DSH 不存在；运行 dshw dsh fetch（下载 DSH $DSH_VERSION）"
-  [ "$have" = "$DSH_VERSION" ] || die "./DSH 是 $have，workspace.env 要 $DSH_VERSION；运行 dshw dsh fetch"
+  [ -n "$have" ] || die "./DSH 不存在；运行 dshw dsh fetch（下载 DSH ${DSH_VERSION}）"
+  [ "$have" = "$DSH_VERSION" ] || die "./DSH 是 ${have}，workspace.env 要 ${DSH_VERSION}；运行 dshw dsh fetch"
 }
 
 cmd_dsh() {
@@ -107,7 +112,7 @@ cmd_dsh() {
         info "./DSH 已是 $DSH_VERSION"
       else
         if [ -n "$have" ]; then
-          info "./DSH 是 $have，换成 $DSH_VERSION（./DSH 不是我们的代码；插件源码在 plugins/，下次 build 会重新同步）"
+          info "./DSH 是 ${have}，换成 ${DSH_VERSION}（./DSH 不是我们的代码；插件源码在 plugins/，下次 build 会重新同步）"
           rm -rf "$DSH"
         fi
         info "下载 $DSH_SOURCE @ dsh-v$DSH_VERSION → ./DSH"
@@ -122,14 +127,14 @@ cmd_dsh() {
       ok "DSH $DSH_VERSION 就绪（源码 ./DSH，试跑运行时 node_modules/.bin/dsh）"
       ;;
     status)
-      echo "./DSH      $(dsh_tree_version || echo 未下载)（要求 $DSH_VERSION）"
+      echo "./DSH      $(dsh_tree_version || echo 未下载)（要求 ${DSH_VERSION}）"
       if [ -d "$DSH/.git" ]; then echo "改动       $(git -C "$DSH" status --porcelain | wc -l | tr -d ' ') 项（插件同步与登记；dshw dsh reset 还原）"; fi
       if [ -f "$DSH/.dshw-sync.json" ]; then echo "已同步     $(python3 -c "import json;print(', '.join(json.load(open('$DSH/.dshw-sync.json'))))")"; fi
       echo "运行时     $(runtime_version || echo 未安装)"
       ;;
     reset)
       require_dsh
-      info "还原 ./DSH 到 dsh-v$DSH_VERSION（删掉同步进去的插件和登记；node_modules、lib 保留）"
+      info "还原 ./DSH 到 dsh-v${DSH_VERSION}（删掉同步进去的插件和登记；node_modules、lib 保留）"
       # 同步进去的包目录里有被忽略的 node_modules、lib，git clean 不删，按同步记录删掉
       if [ -f "$DSH/.dshw-sync.json" ]; then
         python3 -c 'import json,os,shutil,sys
@@ -151,7 +156,7 @@ working() { [ -s "$STATE/working" ] && cat "$STATE/working"; }
 load() { # load [name]；省略时用 working plugin
   local name=${1:-}
   [ -n "$name" ] || name=$(working || true)
-  [ -n "$name" ] || die "没有 working plugin；先 /create <plugin> <description> 或 /resume <plugin>（dshw use <name>）"
+  [ -n "$name" ] || die "没有 working plugin；先 /dshw-create <plugin> <description> 或 /dshw-resume <plugin>（dshw use <name>）"
   local f; f="$(pdir "$name")/plugin.env"
   [ -f "$f" ] || die "插件 $name 不存在（没有 plugins/$name/plugin.env）"
   NAME= TITLE_EN= TITLE_ZH= DESC_EN= DESC_ZH= KINDS= GROUP= PORT= STATUS= VERSION= DIST_REPO= CATEGORY=
@@ -208,7 +213,7 @@ render() { # render <src> <dst>；占位符 __X__ 的值来自环境变量 T_X�
 cmd_new() {
   local name=${1:-}; shift || true
   [[ $name =~ ^[a-z][a-z0-9-]*$ ]] || die "插件名必须是 kebab-case：$name"
-  [ -e "$(pdir "$name")" ] && die "plugins/$name 已存在（继续开发用 /resume $name）"
+  [ -e "$(pdir "$name")" ] && die "plugins/$name 已存在（继续开发用 /dshw-resume ${name}）"
   require_dsh
   local kinds="host client bundle" group="$DEFAULT_GROUP" title_en="" title_zh="" desc=""
   while [ $# -gt 0 ]; do
@@ -270,7 +275,7 @@ cmd_new() {
     done < <(cd "$src" && find . -type f ! -name '.DS_Store')
   done
 
-  # 模板按较新的 DSH 写；./DSH 里没有的 workspace 依赖删掉并提示（对应代码在首次 /build 时按 ./DSH 修）
+  # 模板按较新的 DSH 写；./DSH 里没有的 workspace 依赖删掉并提示（对应代码在首次 /dshw-build 时按 ./DSH 修）
   python3 - "$DSH" "$dir/packages" "$group" <<'PY'
 import json,os,subprocess,sys
 dsh,root,group=sys.argv[1:]
@@ -318,15 +323,15 @@ EOF
   render "$WS/templates/DESIGN.md" "$dir/DESIGN.md"
   render "$WS/templates/NOTES.md" "$dir/NOTES.md"
   cmd_use "$name"
-  info "已创建 plugins/$name（$kinds，DSH $DSH_VERSION，语言：$langs）"
+  info "已创建 plugins/${name}（${kinds}，DSH ${DSH_VERSION}，语言：${langs}）"
   (cd "$dir" && find . -type f | sort | sed 's/^\.\//  /')
 }
 
 cmd_use() {
   local name=${1:-}; [ -n "$name" ] || die "用法：dshw use <name>"
-  [ -f "$(pdir "$name")/plugin.env" ] || die "插件 $name 不存在；新插件用 /create"
+  [ -f "$(pdir "$name")/plugin.env" ] || die "插件 $name 不存在；新插件用 /dshw-create"
   mkdir -p "$STATE"; echo "$name" > "$STATE/working"
-  info "working plugin：$name（代码只改 plugins/$name/）"
+  info "working plugin：${name}（代码只改 plugins/$name/）"
 }
 
 cmd_leave() { rm -f "$STATE/working"; info "已退出开发模式"; }
@@ -342,7 +347,7 @@ cmd_list() {
 
 cmd_status() {
   load "${1:-}"
-  info "$NAME（$STATUS）— $TITLE_ZH / $TITLE_EN；版本 $VERSION；DSH $DSH_VERSION"
+  info "${NAME}（${STATUS}）— $TITLE_ZH / ${TITLE_EN}；版本 ${VERSION}；DSH $DSH_VERSION"
   local k; for k in $KINDS; do echo "  $k: $(pub_name "$k")  ← plugins/$NAME/packages/$(dir_of "$k")"; done
   local synced=否
   if [ -f "$DSH/.dshw-sync.json" ] && grep -q "\"$NAME\"" "$DSH/.dshw-sync.json"; then synced=是; fi
@@ -352,7 +357,7 @@ cmd_status() {
   else
     echo "  dist:  未打包"
   fi
-  if running; then echo "  run:   运行中 $(run_url)"; else echo "  run:   未运行（端口 $PORT）"; fi
+  if running; then echo "  run:   运行中 $(run_url)"; else echo "  run:   未运行（端口 ${PORT}）"; fi
 }
 
 cmd_set() { load "${1:-}"; [ $# -ge 3 ] || die "用法：dshw set <name> KEY VALUE"; set_kv "$NAME" "$2" "$3"; info "$NAME: $2=$3"; }
@@ -388,7 +393,7 @@ cmd_check() {
   info "vitest：${paths[*]}"
   (cd "$DSH" && pnpm exec vitest run "${paths[@]}")
   info "oxlint"
-  (cd "$DSH" && npx tsx scripts/run-oxlint.ts "${paths[@]}")
+  (cd "$DSH" && pnpm exec tsx scripts/run-oxlint.ts "${paths[@]}")
   if [[ " $* " == *" --full "* ]]; then
     info "typecheck"; (cd "$DSH" && pnpm run typecheck)
     info "build:check"; (cd "$DSH" && pnpm run build:check)
@@ -405,14 +410,14 @@ cmd_pack() {
   [ -n "$PKG_SCOPE" ] || die "workspace.env 没有 PKG_SCOPE；先 dshw init --scope @你的scope"
   local out; out=$(dist_dir)
   rm -rf "$out"; mkdir -p "$out"
-  python3 "$WS/bin/dshw-pack.py" --tree "$DSH" --group "$GROUP" --dirs "$(dirs | tr '\n' ' ')" \
+  npm_config_cache="$STATE/npm-cache" python3 "$WS/bin/dshw-pack.py" --tree "$DSH" --group "$GROUP" --dirs "$(dirs | tr '\n' ' ')" \
     --scope "$PKG_SCOPE" --version "${version:-$VERSION}" --dsh-version "$DSH_VERSION" --dsh-range "$DSH_RANGE" \
     --cordis "~$(vendor_version cordis)" --schemastery "~$(vendor_version schemastery)" \
     --repo "${DIST_REPO:-$PKG_REPO}" --author "$PKG_AUTHOR" --license "$PKG_LICENSE" \
     --plugin-dir "$([ -n "$DIST_REPO" ] && echo packages || echo "plugins/$NAME/packages")" \
     --credit-url "$DSHW_CREDIT_URL" --out "$out" $local_flag
   rm -rf "$out/stage"
-  info "tarball 在 $out（engines.dsh $DSH_RANGE${local_flag:+；--local：bundle 依赖指向同目录 tarball，只能本机安装}）"
+  info "tarball 在 ${out}（engines.dsh $DSH_RANGE${local_flag:+；--local：bundle 依赖指向同目录 tarball，只能本机安装}）"
   echo "  安装：dsh plugin --profile <p> add $(tgz_of "$(entry_kind)" "${version:-$VERSION}")"
 }
 
@@ -420,22 +425,22 @@ cmd_doctor() {
   load "${1:-}"; require_dsh
   FAILS=0
   local d k n l p; p=$(pdir "$NAME")
-  info "$NAME：设计与文档"
+  info "${NAME}：设计与文档"
   if [ -s "$p/DESIGN.md" ] && ! grep -q 'TODO(G2)' "$p/DESIGN.md"; then ok "DESIGN.md 已填写"; else warn "DESIGN.md 还有 TODO(G2)"; fi
   for k in $KINDS; do
     d=$(dir_of "$k")
     [ -f "$p/packages/$d/README.md" ] && ok "$d/README.md" || bad "$d/README.md 缺失"
     for l in $(locales); do [ -f "$p/packages/$d/locale/$l.json" ] || bad "$d/locale/$l.json 缺失"; done
     n=$(python3 -c "import json;print(json.load(open('$p/packages/$d/package.json'))['name'])")
-    [ "$n" = "$(src_name "$k")" ] && ok "$d 包名 $n" || bad "$d 包名是 $n，应为 $(src_name "$k")（打包时才改成 $(pub_name "$k")）"
+    [ "$n" = "$(src_name "$k")" ] && ok "$d 包名 $n" || bad "$d 包名是 ${n}，应为 $(src_name "$k")（打包时才改成 $(pub_name "$k")）"
   done
-  info "$NAME：./DSH 登记（dshw sync 自动完成）"
+  info "${NAME}：./DSH 登记（dshw sync 自动完成）"
   for k in $KINDS; do
     d=$(dir_of "$k") n=$(src_name "$k")
-    grep -qF "\"$n\": [\"./packages/$GROUP/$d/src\"]" "$DSH/tsconfig.base.json" && ok "tsconfig.base.json paths ← $d" || bad "tsconfig.base.json 缺 $d（dshw sync）"
-    grep -qF "\"path\": \"./packages/$GROUP/$d\"" "$DSH/tsconfig.host.json" "$DSH/tsconfig.client.json" && ok "tsconfig 引用 ← $d" || bad "tsconfig.host/client.json 缺 $d（dshw sync）"
+    grep -qF "\"$n\": [\"./packages/$GROUP/$d/src\"]" "$DSH/tsconfig.base.json" && ok "tsconfig.base.json paths ← $d" || bad "tsconfig.base.json 缺 ${d}（dshw sync）"
+    grep -qF "\"path\": \"./packages/$GROUP/$d\"" "$DSH/tsconfig.host.json" "$DSH/tsconfig.client.json" && ok "tsconfig 引用 ← $d" || bad "tsconfig.host/client.json 缺 ${d}（dshw sync）"
     if [ "$GROUP" = experimental ]; then
-      grep -qF "'packages/experimental/$d': '$n'" "$DSH/scripts/experimental-package-policy.ts" && ok "EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS ← $d" || bad "experimental-package-policy 缺 $d（dshw sync）"
+      grep -qF "'packages/experimental/$d': '$n'" "$DSH/scripts/experimental-package-policy.ts" && ok "EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS ← $d" || bad "experimental-package-policy 缺 ${d}（dshw sync）"
     fi
   done
   echo
@@ -458,12 +463,14 @@ cmd_export() {
     case $arg in --to) to=${1:?}; shift ;; -*) die "未知参数 $arg" ;; *) name=$arg ;; esac
   done
   load "$name"
-  [ -n "$to" ] || die "用法：dshw export [name] --to <发布仓库的本地目录>"
   release_args
+  # 默认导出到仓库内 .dshw/release/<repo>（gitignore）；--to 指向仓库外目录是用户的显式选择
+  [ -n "$to" ] || to="$STATE/release/$(basename "$DIST_REPO" .git)"
   mkdir -p "$to"
   python3 "$WS/bin/dshw-release.py" export "${RELEASE_ARGS[@]}" \
     --dist "$(dist_dir)" --to "$to" --title-en "$TITLE_EN" --title-zh "$TITLE_ZH" --dsh-range "$DSH_RANGE" \
     --license "$PKG_LICENSE" --author "$PKG_AUTHOR" --credit-url "$DSHW_CREDIT_URL" --year "$(date +%Y)"
+  info "发布仓库在 $to"
 }
 
 cmd_market() {
@@ -477,6 +484,7 @@ cmd_market() {
 
 run_home() { echo "$RUN_DIR/homes/$NAME"; }
 pidf() { echo "$RUN_DIR/$NAME.pid"; }
+patchf() { echo "$RUN_DIR/$NAME.patch.yml"; }
 logf() { echo "$RUN_DIR/$NAME.log"; }
 running() { [ -f "$(pidf)" ] && kill -0 "$(cat "$(pidf)")" 2>/dev/null; }
 run_url() { grep -o "http://$RUN_HOST:$PORT/?token=[A-Za-z0-9_-]*" "$(logf)" 2>/dev/null | tail -1 || true; }
@@ -484,22 +492,31 @@ rdsh() { (cd "$WS" && DSH_HOME=$(run_home) "$WS/node_modules/.bin/dsh" "$@"); }
 
 cmd_run() {
   load "${1:-}"; shift || true
-  [ "$(runtime_version || true)" = "$DSH_VERSION" ] || die "试跑运行时不是 $DSH_VERSION；运行 dshw dsh fetch"
+  [ "$(runtime_version || true)" = "$DSH_VERSION" ] || die "试跑运行时不是 ${DSH_VERSION}；运行 dshw dsh fetch"
   local tgz; tgz=$(tgz_of "$(entry_kind)")
-  [ -f "$tgz" ] || die "没有 $tgz；先 dshw build"
+  [ -f "$tgz" ] || die "没有 ${tgz}；先 dshw build"
   mkdir -p "$RUN_DIR" "$(run_home)"
   if running; then die "已在运行（pid $(cat "$(pidf)")）；先 dshw stop"; fi
   if lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then die "端口 $PORT 已被占用；改 plugins/$NAME/plugin.env 的 PORT"; fi
-  info "安装 $(basename "$tgz") 到 $(run_home)（profile $RUN_PROFILE）"
+  info "安装 $(basename "$tgz") 到 $(run_home)（profile ${RUN_PROFILE}）"
   rdsh plugin --profile "$RUN_PROFILE" remove "$(pub_name "$(entry_kind)")" >/dev/null 2>&1 || true
   rdsh plugin --profile "$RUN_PROFILE" add "$tgz" | tail -3
+  # 首次启动时 DSH 会在系统“文稿”目录下建默认 Workspace（<Documents>/deepseek-harness/default-workspace）；
+  # 试跑把它改到隔离的 DSH_HOME 里
+  mkdir -p "$(run_home)/documents"
+  cat > "$(patchf)" <<EOF
+# dshw run 生成：试跑的默认 Workspace 放在隔离 DSH_HOME 里，不写系统“文稿”目录
+- id: workspace-controller
+  config:
+    documentsDirectory: '$(run_home)/documents'
+EOF
   : > "$(logf)"
   local public=()
   [ "$RUN_HOST" != 127.0.0.1 ] && public=(--public-url "http://$RUN_HOST:$PORT/" --trusted-host "$RUN_HOST:$PORT")
-  info "启动 dsh $DSH_VERSION（$RUN_PROFILE）：http://$RUN_HOST:$PORT/（日志 $(logf)）"
+  info "启动 dsh ${DSH_VERSION}（${RUN_PROFILE}）：http://$RUN_HOST:$PORT/（日志 $(logf)）"
   (
     cd "$WS"; DSH_HOME=$(run_home); export DSH_HOME
-    nohup "$WS/node_modules/.bin/dsh" "$RUN_PROFILE" "$@" --host "$RUN_HOST" --port "$PORT" ${public[@]+"${public[@]}"} --no-open \
+    nohup "$WS/node_modules/.bin/dsh" "$RUN_PROFILE" --patch "$(patchf)" "$@" --host "$RUN_HOST" --port "$PORT" ${public[@]+"${public[@]}"} --no-open \
       < /dev/null > "$(logf)" 2>&1 &
     echo $! > "$(pidf)"
   )
@@ -551,11 +568,12 @@ dshw — DSH 插件工作间（完整指南：docs/guide.md）
   dshw sync | check [--full] | doctor | pack [--local] [--version X]
 
   发布（dsh-market 流程见 .claude/skills/dsh-plugin-publish）
-  dshw export [name] --to <dir>               把 pack（非 --local）的产物导出成发布仓库：packages/<dir>、README、LICENSE、截图
+  dshw export [name] [--to <dir>]             把 pack（非 --local）的产物导出成发布仓库：packages/<dir>、README、LICENSE、截图
+                                              （默认 .dshw/release/<repo>，在仓库内）
   dshw market [name]                          生成 dsh-market 条目 plugins/<name>/market/<owner>__<repo>--packages-<bundle>.yml
 
   试跑
-  dshw run | stop | logs [name]               同版本 npm dsh 在隔离 DSH_HOME 里装 tarball 并启动
+  dshw run | stop | logs [name]               同版本 npm dsh 在隔离 DSH_HOME（.dshw/run/homes/<name>）里装 tarball 并启动
 
   dshw docs <关键词>
 EOF

@@ -1,11 +1,11 @@
 ---
 name: dsh-plugin-propose
-description: Use for a DSH plugin's proposal and design — after /create generated the skeleton, or when a plugin waits at the G1 (scope) or G2 (design) gate — fills DESIGN.md and stops at each gate for the user.
+description: Use for a DSH plugin's proposal and design — after /dshw-create generated the skeleton, or when a plugin waits at the G1 (scope) or G2 (design) gate — fills DESIGN.md and stops at each gate for the user.
 ---
 
 # 提案与设计（G1 / G2）
 
-关卡由用户决定：G1 = 做不做、范围；G2 = 设计通过。到关卡处停下来问，不替用户过关。骨架由 `/create`（`bin/dshw new`）生成；只改 `plugins/<working>/`。
+关卡由用户决定：G1 = 做不做、范围；G2 = 设计通过。到关卡处停下来问，不替用户过关。骨架由 `/dshw-create`（`bin/dshw new`）生成；只改 `plugins/<working>/`。
 
 ## 1. 提案（G1）
 

@@ -1,11 +1,11 @@
 ---
-name: create
-description: Create a new DSH plugin in this workspace and enter development mode on it. Use when the user runs /create <plugin> <description> or asks to start a new DeepSeek Harness plugin. First makes sure the workspace settings (DSH version, package owner) are confirmed and ./DSH is downloaded.
+name: dshw-create
+description: Create a new DSH plugin in this workspace and enter development mode on it. Use when the user runs /dshw-create <plugin> <description> or asks to start a new DeepSeek Harness plugin. First makes sure the workspace settings (DSH version, package owner) are confirmed and ./DSH is downloaded.
 argument-hint: <plugin> <description>
 disable-model-invocation: true
 ---
 
-# /create — 新建插件并进入开发模式
+# /dshw-create — 新建插件并进入开发模式
 
 参数：`$ARGUMENTS`（第一个词是插件名，其余是描述）。缺名字或描述时先问用户。
 
@@ -55,6 +55,6 @@ bin/dshw new <plugin> --kinds host,tool,client,bundle --title-en "<Title>" --tit
 
 ## 4. 提案（G1）
 
-按 `dsh-plugin-propose` 技能填 DESIGN.md 第 1–2 节，向用户用三五行说明问题、范围、包组合，⏸ 等用户确认范围。之后设计（G2）、实现、`/build`。
+按 `dsh-plugin-propose` 技能填 DESIGN.md 第 1–2 节，向用户用三五行说明问题、范围、包组合，⏸ 等用户确认范围。之后设计（G2）、实现、`/dshw-build`。
 
-最后告诉用户：已进入 `<plugin>` 的开发模式；下一步是确认范围，之后用 `/build` 构建；`/help` 查看完整流程。
+最后告诉用户：已进入 `<plugin>` 的开发模式；下一步是确认范围，之后用 `/dshw-build` 构建；`/dshw-help` 查看完整流程。

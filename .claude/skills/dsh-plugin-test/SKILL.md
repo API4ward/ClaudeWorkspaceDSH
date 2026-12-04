@@ -21,6 +21,6 @@ description: Use when writing or running tests for a DSH plugin — tool tests, 
 
 ## 跑哪些检查
 
-- 日常：`bin/dshw sync && bin/dshw check`（本插件的包：vitest + oxlint）。完整：`/build`。
+- 日常：`bin/dshw sync && bin/dshw check`（本插件的包：vitest + oxlint）。完整：`/dshw-build`。
 - 交付前：`bin/dshw check --full`（再 typecheck、build:check）。
 - 不跑 DSH 全量测试。失败先 `bin/dshw status`、`bin/dshw doctor` 看是否没同步或没登记。

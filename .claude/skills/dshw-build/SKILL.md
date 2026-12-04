@@ -1,17 +1,17 @@
 ---
-name: build
-description: Build the working DSH plugin inside the downloaded DSH source (./DSH) — sync and register its packages, build:artifacts, run its tests and lint, pack installable tarballs — then fix failures in plugins/<working>/ and optionally trial-run it. Use when the user runs /build or asks to build, test, package or try the working plugin.
+name: dshw-build
+description: Build the working DSH plugin inside the downloaded DSH source (./DSH) — sync and register its packages, build:artifacts, run its tests and lint, pack installable tarballs — then fix failures in plugins/<working>/ and optionally trial-run it. Use when the user runs /dshw-build or asks to build, test, package or try the working plugin.
 argument-hint: "[run] [--no-test] [--no-pack]"
 ---
 
-# /build — 构建 working plugin
+# /dshw-build — 构建 working plugin
 
 参数：`$ARGUMENTS`。`run` = 构建后试跑；`--no-test`、`--no-pack` 原样传给 dshw。
 
 ## 0. 前提
 
 ```sh
-bin/dshw current      # 没有 → 提醒用户先 /create 或 /resume，停止
+bin/dshw current      # 没有 → 提醒用户先 /dshw-create 或 /dshw-resume，停止
 bin/dshw dsh status   # ./DSH 版本必须等于 DSH_VERSION，否则 bin/dshw dsh fetch
 ```
 
@@ -38,7 +38,7 @@ bin/dshw build [--no-test] [--no-pack]
 ## 3. 试跑（参数含 `run`，或用户要看效果）
 
 ```sh
-bin/dshw run      # 同版本 npm dsh、隔离 DSH_HOME（~/.dsh-dev/homes/<w>），重新安装 bundle tarball，打印带 token 的地址
+bin/dshw run      # 同版本 npm dsh、隔离 DSH_HOME（.dshw/run/homes/<w>，仓库内），重新安装 bundle tarball，打印带 token 的地址
 ```
 
 按 `dsh-plugin-trial` 技能在内置浏览器里验收；看完 `bin/dshw stop`。
