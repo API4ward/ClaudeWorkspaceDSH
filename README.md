@@ -2,7 +2,7 @@
 
 开发 DeepSeek Harness（DSH）插件的工作间：插件源码在 `plugins/`，在下载的 DSH 源码（`./DSH`）里构建，打包成可安装的 tarball。附带示例插件 calc（计算器：页面、模型工具、`@calc` 上下文、存储都有）。
 
-DSH 插件的基本概念见 [docs/cheatsheet.md](docs/cheatsheet.md)（带标注的截图）。
+上手教程：[docs/tutorial.md](docs/tutorial.md)（从一句话到上架插件市场）。DSH 插件的基本概念见 [docs/cheatsheet.md](docs/cheatsheet.md)（带标注的截图）。
 
 ![会话里的插件概念](docs/cheatsheet/1-session.png)
 

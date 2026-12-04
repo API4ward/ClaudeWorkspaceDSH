@@ -40,7 +40,9 @@ plugins/<name>/dist/dsh-<版本>/*.tgz ──► 试跑：同版本 npm dsh + �
 4. **实现**：`dsh-plugin-implement`；规则先看 [plugin-rules.md](plugin-rules.md)，API 对照 `./DSH` 里的源码和同类包。
 5. **构建与测试**：`/build`，循环到全绿（`dsh-plugin-test`）。
 6. **试跑**：`/build run` 或 `bin/dshw run`，浏览器里逐条勾 DESIGN.md 第 7 节（`dsh-plugin-trial`）。
-7. **分发**：`dsh-plugin-publish`；npm 发布、推送等对外动作每次都先问你。
+7. **分发**：`dsh-plugin-publish`。渠道有 tarball、npm、**dsh-market**（插件商店）和向 DSH 上游提 PR。上架 dsh-market 的流程：发 npm → `bin/dshw export` 导出发布仓库 → 建仓库、发 Release → `bin/dshw market` 生成条目 → 向 awesome-dsh-plugin 提 PR。npm 发布、推送、开 PR 等对外动作每次都先问你。
+
+   发出去的每个包 README 标题下会带一个 “Made with DSHW” 徽章，链接到本工作间（`workspace.env` 的 `DSHW_CREDIT_URL`，设为空可关闭）。
 
 ## 包组合
 
@@ -58,7 +60,7 @@ plugins/<name>/dist/dsh-<版本>/*.tgz ──► 试跑：同版本 npm dsh + �
 ```
 workspace.env           DSH 版本、包所有者、试跑设置（本机覆盖：workspace.local.env）
 DSH/                    下载的 DSH 源码（.gitignore；bin/dshw dsh fetch|status|reset）
-plugins/<name>/         plugin.env、DESIGN.md、NOTES.md、packages/、dist/dsh-<版本>/
+plugins/<name>/         plugin.env、DESIGN.md、NOTES.md、packages/、dist/dsh-<版本>/；发布素材 assets/（截图、图标）、market/（dsh-market 条目）
 bin/dshw                流水线 CLI（bin/dshw help）；dshw-sync.py、dshw-pack.py、dshw-hook.py
 templates/packages/     新插件各类包的骨架；templates/DESIGN.md、NOTES.md
 docs/cheatsheet.md      概念速查：带标注的截图（cheatsheet/ 里是图和重拍脚本）
@@ -78,6 +80,8 @@ bin/dshw build [--no-test] [--no-pack]
 bin/dshw sync && bin/dshw check [--full]   # 只同步并测试
 bin/dshw doctor                 # 包名、语言文件、登记
 bin/dshw pack [--local] [--version X]
+bin/dshw export --to <dir>      # 发布仓库（上架 dsh-market 用）
+bin/dshw market                 # 生成 dsh-market 条目
 bin/dshw run | stop | logs
 ```
 

@@ -25,12 +25,33 @@ TEXT = ('.js', '.mjs', '.cjs', '.ts', '.tsx', '.json', '.yml', '.yaml', '.md')
 SKIP_DIRS = {'node_modules', 'tests'}
 
 
+def credit(pkg_dir: str, url: str) -> None:
+    """Put a "Made with DSHW" badge under the first H1 of the package READMEs (the shipped copies only:
+    the sources in ./DSH keep the layout DSH's README gates check)."""
+    badge = f'[![Made with DSHW](https://img.shields.io/badge/made%20with-DSHW-6f42c1)]({url})'
+    for name in ('README.md', 'README.zh.md'):
+        path = os.path.join(pkg_dir, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding='utf-8') as fh:
+            lines = fh.read().split('\n')
+        if any('made%20with-DSHW' in line for line in lines):
+            continue
+        at = next((i for i, line in enumerate(lines) if line.startswith('# ')), None)
+        if at is None:
+            lines[0:0] = [badge, '']
+        else:
+            lines[at + 1:at + 1] = ['', badge]
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write('\n'.join(lines))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     for name in ('tree', 'group', 'dirs', 'scope', 'version', 'dsh-version', 'dsh-range', 'cordis',
                  'schemastery', 'out'):
         ap.add_argument(f'--{name}', required=True)
-    for name in ('repo', 'author', 'license', 'plugin-dir'):
+    for name in ('repo', 'author', 'license', 'plugin-dir', 'credit-url'):
         ap.add_argument(f'--{name}', default='')
     ap.add_argument('--local', action='store_true')
     a = ap.parse_args()
@@ -66,6 +87,9 @@ def main() -> int:
                 if renamed != text:
                     with open(path, 'w', encoding='utf-8') as fh:
                         fh.write(renamed)
+
+        if a.credit_url:
+            credit(dst, a.credit_url)
 
         manifest = os.path.join(dst, 'package.json')
         with open(manifest, encoding='utf-8') as fh:

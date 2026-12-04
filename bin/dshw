@@ -12,6 +12,8 @@ WS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$WS/workspace.env"
 # shellcheck source=/dev/null
 [ -f "$WS/workspace.local.env" ] && source "$WS/workspace.local.env"
+# 打包时插进每个包 README 的 "Made with DSHW" 链接；workspace.env 设为空字符串可关闭
+DSHW_CREDIT_URL=${DSHW_CREDIT_URL-https://github.com/API4ward/ClaudeWorkspaceDSH}
 DSH="$WS/DSH"
 STATE="$WS/.dshw"
 
@@ -152,7 +154,7 @@ load() { # load [name]；省略时用 working plugin
   [ -n "$name" ] || die "没有 working plugin；先 /create <plugin> <description> 或 /resume <plugin>（dshw use <name>）"
   local f; f="$(pdir "$name")/plugin.env"
   [ -f "$f" ] || die "插件 $name 不存在（没有 plugins/$name/plugin.env）"
-  NAME= TITLE_EN= TITLE_ZH= DESC_EN= KINDS= GROUP= PORT= STATUS= VERSION=
+  NAME= TITLE_EN= TITLE_ZH= DESC_EN= DESC_ZH= KINDS= GROUP= PORT= STATUS= VERSION= DIST_REPO= CATEGORY=
   # shellcheck source=/dev/null
   source "$f"
   GROUP=${GROUP:-$DEFAULT_GROUP}
@@ -308,6 +310,10 @@ GROUP="$group"
 PORT="$(next_port)"
 VERSION="0.1.0"
 STATUS="proposed"
+# 发布（dshw export / market）：发布仓库 https://github.com/<owner>/<repo>、中文一句话描述、dsh-market 分类
+DIST_REPO=""
+DESC_ZH=""
+CATEGORY="dev"
 EOF
   render "$WS/templates/DESIGN.md" "$dir/DESIGN.md"
   render "$WS/templates/NOTES.md" "$dir/NOTES.md"
@@ -402,8 +408,9 @@ cmd_pack() {
   python3 "$WS/bin/dshw-pack.py" --tree "$DSH" --group "$GROUP" --dirs "$(dirs | tr '\n' ' ')" \
     --scope "$PKG_SCOPE" --version "${version:-$VERSION}" --dsh-version "$DSH_VERSION" --dsh-range "$DSH_RANGE" \
     --cordis "~$(vendor_version cordis)" --schemastery "~$(vendor_version schemastery)" \
-    --repo "$PKG_REPO" --author "$PKG_AUTHOR" --license "$PKG_LICENSE" --plugin-dir "plugins/$NAME/packages" \
-    --out "$out" $local_flag
+    --repo "${DIST_REPO:-$PKG_REPO}" --author "$PKG_AUTHOR" --license "$PKG_LICENSE" \
+    --plugin-dir "$([ -n "$DIST_REPO" ] && echo packages || echo "plugins/$NAME/packages")" \
+    --credit-url "$DSHW_CREDIT_URL" --out "$out" $local_flag
   rm -rf "$out/stage"
   info "tarball 在 $out（engines.dsh $DSH_RANGE${local_flag:+；--local：bundle 依赖指向同目录 tarball，只能本机安装}）"
   echo "  安装：dsh plugin --profile <p> add $(tgz_of "$(entry_kind)" "${version:-$VERSION}")"
@@ -433,6 +440,37 @@ cmd_doctor() {
   done
   echo
   if [ $FAILS -eq 0 ]; then info "doctor 通过"; else info "doctor 发现 $FAILS 个问题"; return 1; fi
+}
+
+# ---------- release ---------------------------------------------------------------
+
+release_args() {
+  [ -n "$DIST_REPO" ] || die "plugins/$NAME/plugin.env 没有 DIST_REPO；先 dshw set $NAME DIST_REPO https://github.com/<owner>/<repo>"
+  [[ " $KINDS " == *" bundle "* ]] || die "$NAME 没有 bundle 包；dsh-market 只收声明了 dsh.bundle 的插件"
+  RELEASE_ARGS=(--plugin-dir "$(pdir "$NAME")" --dirs "$(dirs | tr '\n' ' ')" --bundle-dir "$(dir_of bundle)"
+    --scope "$PKG_SCOPE" --version "$VERSION" --dist-repo "$DIST_REPO" --desc-en "$DESC_EN" --desc-zh "$DESC_ZH")
+}
+
+cmd_export() {
+  local name="" to="" arg
+  while [ $# -gt 0 ]; do
+    arg=$1; shift
+    case $arg in --to) to=${1:?}; shift ;; -*) die "未知参数 $arg" ;; *) name=$arg ;; esac
+  done
+  load "$name"
+  [ -n "$to" ] || die "用法：dshw export [name] --to <发布仓库的本地目录>"
+  release_args
+  mkdir -p "$to"
+  python3 "$WS/bin/dshw-release.py" export "${RELEASE_ARGS[@]}" \
+    --dist "$(dist_dir)" --to "$to" --title-en "$TITLE_EN" --title-zh "$TITLE_ZH" --dsh-range "$DSH_RANGE" \
+    --license "$PKG_LICENSE" --author "$PKG_AUTHOR" --credit-url "$DSHW_CREDIT_URL" --year "$(date +%Y)"
+}
+
+cmd_market() {
+  load "${1:-}"
+  release_args
+  python3 "$WS/bin/dshw-release.py" market "${RELEASE_ARGS[@]}" \
+    --category "${CATEGORY:-dev}" --out "$(pdir "$NAME")/market"
 }
 
 # ---------- run / stop / logs ----------------------------------------------------
@@ -512,6 +550,10 @@ dshw — DSH 插件工作间（完整指南：docs/guide.md）
   dshw build [name] [--no-test] [--no-pack]   同步进 ./DSH → build:artifacts → vitest+oxlint → 打包（--local）
   dshw sync | check [--full] | doctor | pack [--local] [--version X]
 
+  发布（dsh-market 流程见 .claude/skills/dsh-plugin-publish）
+  dshw export [name] --to <dir>               把 pack（非 --local）的产物导出成发布仓库：packages/<dir>、README、LICENSE、截图
+  dshw market [name]                          生成 dsh-market 条目 plugins/<name>/market/<owner>__<repo>--packages-<bundle>.yml
+
   试跑
   dshw run | stop | logs [name]               同版本 npm dsh 在隔离 DSH_HOME 里装 tarball 并启动
 
@@ -536,6 +578,8 @@ case $cmd in
   check) cmd_check "$@" ;;
   pack) cmd_pack "$@" ;;
   doctor) cmd_doctor "$@" ;;
+  export) cmd_export "$@" ;;
+  market) cmd_market "$@" ;;
   run) cmd_run "$@" ;;
   stop) cmd_stop "$@" ;;
   logs) cmd_logs "$@" ;;
