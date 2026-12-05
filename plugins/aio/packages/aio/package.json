@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-aio",
-  "description": "All-in-one: connect several DSH machines through a relay so one can browse and operate another's workspaces.",
+  "description": "Connects several DSH machines through a relay: pairing, end-to-end encrypted channels, other machines' interfaces opened here, and file work and tasks for their agents.",
   "version": "0.2.1-rc.5",
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-client-aio",
-  "description": "All-in-one page: the connected DSH machines, their workspaces, pairing, and each machine's web interface inside this one.",
+  "description": "Machines and their workspaces, other machines' DSH opened inside this one, pairing and revocation.",
   "version": "0.2.1-rc.5",
   "publishConfig": {
     "access": "public"

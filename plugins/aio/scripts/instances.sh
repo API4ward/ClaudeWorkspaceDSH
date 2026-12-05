@@ -80,7 +80,7 @@ case $cmd in
     run="$root/$mode"
     rm -rf "$run" && mkdir -p "$run/homes"
     # B's model: answers every request with a fixed report.
-    (cd "$ws/DSH" && nohup node --import tsx packages/test-support/llm-mock-server/src/bin.ts --port "$MOCK_B" --sequence success --repeat-last \
+    (cd "$ws/DSH" || exit 1; nohup node --import tsx packages/test-support/llm-mock-server/src/bin.ts --port "$MOCK_B" --sequence success --repeat-last \
       --success-text "B 的 agent：已在机器 B 上完成任务，构建通过（这是 B 的模型给出的回答）。" \
       < /dev/null > "$run/mock-b.log" 2>&1 & echo $! > "$run/mock-b.pid")
     if [ "$mode" = standalone ]; then
@@ -88,7 +88,7 @@ case $cmd in
       # Install the standalone relay like an operator would: from its tarball, with only its own dependency (ws).
       mkdir -p "$run/relay" && tar xzf "$relay_tgz" -C "$run/relay"
       (cd "$run/relay/package" && npm_config_cache="$ws/.dshw/tmp/npm-cache" npm install --omit=dev --no-audit --no-fund --silent >/dev/null)
-      (cd "$run/relay/package" && nohup node bin.js --host 127.0.0.1 --port "$RELAY_PORT" --key-file "$run/relay.key" \
+      (cd "$run/relay/package" || exit 1; nohup node bin.js --host 127.0.0.1 --port "$RELAY_PORT" --key-file "$run/relay.key" \
         < /dev/null > "$run/relay.log" 2>&1 & echo $! > "$run/relay.pid")
       start_dsh a "$A_PORT" "$MOCK_A" false
       start_dsh b "$B_PORT" "$MOCK_B" false

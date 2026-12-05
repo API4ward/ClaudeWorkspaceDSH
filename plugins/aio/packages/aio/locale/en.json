@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "All-in-one",
-    "description": "Connect several DSH machines so one can browse and operate another's workspaces."
+    "description": "Connects several DSH machines through a relay: pairing, end-to-end encrypted channels, other machines' interfaces opened here, and file work and tasks for their agents."
   }
 }

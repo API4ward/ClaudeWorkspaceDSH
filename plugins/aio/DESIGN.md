@@ -168,3 +168,11 @@ Host `aio`：
 - [ ] 非回环明文监听/连接在未显式允许时被拒。
 - [ ] 插件页显示 Running，停用后路由、监听、连接、工具全部消失。
 - [ ] `dshw doctor aio` 与 `dshw check aio --full` 通过。
+
+## 8. 实现记录（与上文的差异）
+
+- 内置中继的 TLS 设置是两个字段 `relayServer.tlsCertFile` / `tlsKeyFile`（schemastery 里可选嵌套对象不好表达）。
+- 握手外增加一个未认证的 `RESET` 帧：收到未知会话的数据、或配对被吊销时发出，让对方立即重新握手；中继伪造它的后果只是多一次握手。只有收到 `RESET`（对方未处理）时调用才重试一次，结果不明时从不重放。
+- 握手失败限速只能统计“未知配对 id”（错误 token 在 A 侧 HS2 就失败，B 收不到 HS3）；token 为 256 位随机数，不可离线猜测。
+- 中继包作为 `aio` 的 devDependency 在构建时内联，发布的 Host 包不依赖它；独立中继 `@api4ward/dsh-aio-relay` 由 `scripts/pack-relay.sh` 单独打包（`dshw` 只认四种包）。
+- 测试：`aio-relay/tests`（帧、规则、中继鉴权/占用/限速/转发）、`aio/tests`（握手、篡改、重放、换公钥、密文检查、RESET、流复用、路径限定、配对码）、`tool-aio/tests/machines.spec.ts`（真实 Loader 启两台机器 + 内置中继，七个工具全跑、伪造配对码、吊销、卸载）。端到端试跑见 NOTES.md。

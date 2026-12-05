@@ -1,4 +1,7 @@
-/** Durable state of the All-in-one service: this machine's address, how it is reached, the machines it connects to, and the peers allowed to connect. */
+/**
+ * Durable state of the All-in-one service: this machine's address, how it is reached,
+ * the machines it connects to, and the peers allowed to connect.
+ */
 import { z } from 'zod'
 import { defineDomain } from '@deepseek-ai/dsh-storage-domain'
 

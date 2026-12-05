@@ -174,11 +174,17 @@ export interface MachineHello {
 export interface RemoteOps {
   hello: { readonly args: Record<string, never>; readonly result: MachineHello }
   list: { readonly args: { readonly workspace: string; readonly path: string }; readonly result: RemoteListing }
-  read: { readonly args: { readonly workspace: string; readonly path: string; readonly offset: number; readonly maxBytes: number }; readonly result: RemoteFile }
+  read: {
+    readonly args: { readonly workspace: string; readonly path: string; readonly offset: number; readonly maxBytes: number }
+    readonly result: RemoteFile
+  }
   write: { readonly args: { readonly workspace: string; readonly path: string; readonly content: string }; readonly result: RemoteWrite }
   readBytes: { readonly args: { readonly workspace: string; readonly path: string }; readonly result: RemoteBytes }
   writeBytes: { readonly args: { readonly workspace: string; readonly path: string; readonly data: string }; readonly result: RemoteWrite }
-  ask: { readonly args: { readonly workspace: string; readonly task: string; readonly waitSeconds: number }; readonly result: AgentTaskResult }
+  ask: {
+    readonly args: { readonly workspace: string; readonly task: string; readonly waitSeconds: number }
+    readonly result: AgentTaskResult
+  }
 }
 
 /** Name of one remote operation. */

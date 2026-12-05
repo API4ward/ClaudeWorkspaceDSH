@@ -113,24 +113,24 @@ function Machines({ t, snapshot, removeMachine, open }: SectionProps & { readonl
             {machine.workspaces.length === 0
               ? <p className={css.muted}>{t('workspaces.none')}</p>
               : (
-                  <ul className={css.workspaces}>
-                    {machine.workspaces.map(w => (
-                      <li key={w.id}>
-                        <span className={css.workspaceTitle}>{w.title}</span>
-                        <code className={css.path}>{w.path}</code>
-                        <span className={css.muted}>{t('sessions', { count: String(w.sessionCount) })}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                <ul className={css.workspaces}>
+                  {machine.workspaces.map(w => (
+                    <li key={w.id}>
+                      <span className={css.workspaceTitle}>{w.title}</span>
+                      <code className={css.path}>{w.path}</code>
+                      <span className={css.muted}>{t('sessions', { count: String(w.sessionCount) })}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             <div className={css.actions}>
               {machine.status === 'online' && machine.webAvailable
                 ? (
-                    <>
-                      <Button variant="primary" size="sm" onClick={() => { open(machine.id) }}>{t('open')}</Button>
-                      <a className={css.link} href={machineUrl(machine.id)} target="_blank" rel="noreferrer">{t('open-tab')}</a>
-                    </>
-                  )
+                  <>
+                    <Button variant="primary" size="sm" onClick={() => { open(machine.id) }}>{t('open')}</Button>
+                    <a className={css.link} href={machineUrl(machine.id)} target="_blank" rel="noreferrer">{t('open-tab')}</a>
+                  </>
+                )
                 : machine.status === 'online' && <span className={css.muted}>{t('no-web')}</span>}
               <Button variant="ghost" size="sm" onClick={() => { void removeMachine(machine.id) }}>{t('remove')}</Button>
             </div>
@@ -211,7 +211,7 @@ function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay }: SectionP
       <p>{home.mode === 'off' ? t('home.off') : t(home.mode === 'local' ? 'home.local' : 'home.external', { relay: home.relay ?? '' })}</p>
       {home.mode !== 'off' && (
         <p className={css.muted} data-testid="aio-home-status">
-          {t('home.status', { status: home.status })}
+          {t('home.status', { status: t(`relay.state.${home.status}`) })}
           {home.error !== undefined && ` — ${home.error}`}
         </p>
       )}
@@ -246,30 +246,30 @@ function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay }: SectionP
       </ul>
       {issued === undefined
         ? (
-            <div className={css.form}>
-              <label className={css.field}>
-                <span>{t('issue.name')}</span>
-                <Input value={peerName} maxLength={80} onChange={(event) => { setPeerName(event.target.value) }} />
-              </label>
-              <Button variant="primary" size="sm" disabled={peerName.trim() === '' || home.mode === 'off'} onClick={() => { void issue() }}>{t('issue.submit')}</Button>
-            </div>
-          )
+          <div className={css.form}>
+            <label className={css.field}>
+              <span>{t('issue.name')}</span>
+              <Input value={peerName} maxLength={80} onChange={(event) => { setPeerName(event.target.value) }} />
+            </label>
+            <Button variant="primary" size="sm" disabled={peerName.trim() === '' || home.mode === 'off'} onClick={() => { void issue() }}>{t('issue.submit')}</Button>
+          </div>
+        )
         : (
-            <div className={css.issued}>
-              <p>{t('issue.once')}</p>
-              <textarea className={css.code} readOnly value={issued} rows={3} data-testid="aio-pairing-code" onFocus={(event) => { event.target.select() }} />
-              <div className={css.actions}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => { void navigator.clipboard.writeText(issued).then(() => { setCopied(true) }, () => undefined) }}
-                >
-                  {copied ? t('issue.copied') : t('issue.copy')}
-                </Button>
-                <Button variant="primary" size="sm" onClick={() => { setIssued(undefined) }}>{t('issue.done')}</Button>
-              </div>
+          <div className={css.issued}>
+            <p>{t('issue.once')}</p>
+            <textarea className={css.code} readOnly value={issued} rows={3} data-testid="aio-pairing-code" onFocus={(event) => { event.target.select() }} />
+            <div className={css.actions}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => { void navigator.clipboard.writeText(issued).then(() => { setCopied(true) }, () => undefined) }}
+              >
+                {copied ? t('issue.copied') : t('issue.copy')}
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => { setIssued(undefined) }}>{t('issue.done')}</Button>
             </div>
-          )}
+          </div>
+        )}
       {error !== undefined && <p className={css.failure} role="alert">{error}</p>}
     </section>
   )

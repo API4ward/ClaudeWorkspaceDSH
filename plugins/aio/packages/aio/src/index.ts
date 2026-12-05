@@ -216,7 +216,7 @@ export class AioService extends TypertRemoteService {
       web.effect(() => web.webServer.register({
         kind: 'prefix',
         path: MACHINE_ROUTE,
-        handler: (req, res) => serveMachineRequest(web, id => this.machineMux(id), id => this.stored().machines.some(m => m.id === id), req, res),
+        handler: (req, res) => serveMachineRequest(web, id => this.machineMux(id), id => this.knows(id), req, res),
       }), 'aio: machine web route')
       this.registerSocketRoute = id => web.webServer.registerUpgrade({
         path: machineSocketPath(id),
@@ -345,8 +345,7 @@ export class AioService extends TypertRemoteService {
       ? ((args as RemoteOps['ask']['args']).waitSeconds * 1000) + this.config.requestTimeoutMs
       : this.config.requestTimeoutMs
     try {
-      const mux = await this.machineMux(target.id)
-      return await mux.call(op, args, timeout, signal) as RemoteOps[O]['result']
+      return await this.request(target.id, op, args, timeout, signal) as RemoteOps[O]['result']
     } catch (error) {
       if (signal?.aborted === true) throw signal.reason
       throw refusal(error)
@@ -375,6 +374,15 @@ export class AioService extends TypertRemoteService {
 
   // --- State ---------------------------------------------------------------------
 
+  /** Whether the service is being disposed; read through a call so checks after `await` stay meaningful. */
+  private halted(): boolean {
+    return this.stopped
+  }
+
+  private knows(machineId: string): boolean {
+    return this.stored().machines.some(m => m.id === machineId)
+  }
+
   private stored(): AioState {
     return this.current ?? { address: '', homeRelayUrl: '', machines: [], peers: [] }
   }
@@ -402,9 +410,9 @@ export class AioService extends TypertRemoteService {
   private async start(): Promise<void> {
     const state = await this.state()
     if (state.address === '') await this.mutate(s => ({ ...s, address: randomId('m', 16) }))
-    if (this.stopped) return
+    if (this.halted()) return
     if (this.config.relayServer.enabled) await this.startRelayServer()
-    if (this.stopped) return
+    if (this.halted()) return
     await this.connectHome()
     for (const machine of this.stored().machines) {
       const secret = await this.machineSecret(machine.id)
@@ -492,9 +500,9 @@ export class AioService extends TypertRemoteService {
     const existing = this.links.get(url)
     if (existing !== undefined) return existing
     const address = this.stored().address
-    let link: RelayLink | undefined
+    const holder: { link?: RelayLink } = {}
     const endpoint = new ChannelEndpoint({
-      send: (to, payload) => link?.connection.send(to, payload) ?? false,
+      send: (to, payload) => holder.link?.connection.send(to, payload) ?? false,
       pairing: (pairId) => {
         const peer = this.stored().peers.find(p => p.id === pairId)
         return peer === undefined ? undefined : { peerId: peer.id, psk: Buffer.from(peer.tokenSha256, 'hex') }
@@ -503,14 +511,14 @@ export class AioService extends TypertRemoteService {
       failed: (from) => {
         if (this.limiter.fail(from)) this.ctx.logger.warn('All-in-one: refusing relay address %s for a minute after failed pairings', from)
       },
-      accepted: (channel, peerId) => { this.accept(channel, peerId, link) },
+      accepted: (channel, peerId) => { this.accept(channel, peerId, holder.link) },
       timeoutMs: this.config.requestTimeoutMs,
     })
     const connection = new RelayConnection(url, key, address, {
       data: (from, payload) => { endpoint.receive(from, payload) },
       gone: (gone) => { endpoint.gone(gone) },
       state: (state) => {
-        if (link !== undefined) link.state = state
+        if (holder.link !== undefined) holder.link.state = state
         if (state.kind === 'offline') {
           for (const [id, mux] of this.muxes) {
             if (this.stored().machines.find(m => m.id === id)?.relayUrl === url) mux.close()
@@ -518,7 +526,8 @@ export class AioService extends TypertRemoteService {
         }
       },
     }, local)
-    link = { url, connection, endpoint, state: connection.state }
+    const link: RelayLink = { url, connection, endpoint, state: connection.state }
+    holder.link = link
     this.links.set(url, link)
     return link
   }
@@ -561,6 +570,22 @@ export class AioService extends TypertRemoteService {
     })
   }
 
+  /**
+   * Call a machine, handshaking again once when the other side reports the channel stale
+   * (it restarted, or revoked the pairing): such a call was never processed there.
+   */
+  private async request(machineId: string, method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+    for (let attempt = 0; ; attempt += 1) {
+      const mux = await this.machineMux(machineId)
+      try {
+        return await mux.call(method, params, timeoutMs, signal)
+      } catch (error) {
+        if (attempt === 0 && error instanceof RpcError && error.code === 'stale') continue
+        throw error
+      }
+    }
+  }
+
   /** Open, or reuse, the multiplexer to an added machine. */
   private machineMux(machineId: string): Promise<Mux> {
     const existing = this.muxes.get(machineId)
@@ -576,12 +601,7 @@ export class AioService extends TypertRemoteService {
       if (link.state.kind !== 'online') await this.waitOnline(link)
       const channel = await link.endpoint.open(machine.address, machine.pairId, Buffer.from(tokenDigest(secret.token), 'hex'))
       const mux = new Mux(channel, { congested: () => link.connection.congested, drained: () => link.connection.drained() })
-      const previous = channel.onEnd
-      channel.onEnd = (end) => {
-        if (this.muxes.get(machineId) === mux) this.muxes.delete(machineId)
-        previous(end)
-      }
-      this.muxes.set(machineId, mux)
+      this.adopt(machineId, mux)
       return mux
     })()
     this.opening.set(machineId, opening)
@@ -611,36 +631,29 @@ export class AioService extends TypertRemoteService {
     if (parsed.address === state.address) throw new AioError('invalid-input', 'This pairing code was issued by this machine.')
     const existing = state.machines.find(m => m.address === parsed.address && m.relayUrl === parsed.relayUrl)
     const id = existing?.id ?? randomId('', 4)
-    await this.writeSecret(machineKey(id), JSON.stringify({ token: parsed.token, relayKey: parsed.relayKey } satisfies MachineSecret))
+    const secret: MachineSecret = { token: parsed.token, relayKey: parsed.relayKey }
     const machine: StoredMachine = {
       id,
-      name: name.trim() === '' ? parsed.name : name.trim().slice(0, 80),
+      name: name.trim().slice(0, 80),
       relayUrl: parsed.relayUrl,
       address: parsed.address,
       pairId: parsed.pairId,
       tokenHint: parsed.token.slice(-4),
-      addedAt: now(),
+      addedAt: existing?.addedAt ?? now(),
     }
+    // Nothing is stored and no working connection is replaced until the code proves itself.
+    const { hello, mux } = await this.greet(machine, secret)
+    await this.writeSecret(machineKey(id), JSON.stringify(secret))
+    const named: StoredMachine = { ...machine, name: machine.name === '' ? hello.name.slice(0, 80) : machine.name }
+    await this.mutate(s => ({ ...s, machines: [...s.machines.filter(m => m.id !== id), named] }))
     this.muxes.get(id)?.close()
-    this.muxes.delete(id)
-    try {
-      const hello = await this.helloOf({ ...machine })
-      if (name.trim() === '') Object.assign(machine, { name: hello.name.slice(0, 80) })
-    } catch (error) {
-      this.muxes.get(id)?.close()
-      if (existing === undefined) await this.ctx.credentials.deleteRecord(machineKey(id))
-      this.unlinkIfUnused(parsed.relayUrl)
-      throw error
-    }
-    await this.mutate(s => ({ ...s, machines: [...s.machines.filter(m => m.id !== id), machine] }))
+    this.adopt(id, mux)
+    this.checks.set(id, { status: 'online', hello, checkedAt: now() })
     this.syncSocketRoutes()
   }
 
-  /** Say hello to a machine that is not stored yet (or is). */
-  private async helloOf(machine: StoredMachine): Promise<MachineHello> {
-    const secret = await this.machineSecret(machine.id)
-    /* v8 ignore next -- add() stores the secret right before */
-    if (secret === undefined) throw new AioError('unauthorized', 'missing secret')
+  /** Open a channel with a pairing and say hello, without storing anything. */
+  private async greet(machine: StoredMachine, secret: MachineSecret): Promise<{ hello: MachineHello; mux: Mux }> {
     const link = this.link(machine.relayUrl, secret.relayKey, false)
     try {
       if (link.state.kind !== 'online') await this.waitOnline(link)
@@ -651,16 +664,21 @@ export class AioService extends TypertRemoteService {
         mux.close()
         throw new AioError('incompatible', `The other machine speaks All-in-one protocol ${hello.protocol}; this one speaks ${PROTOCOL_VERSION}. Update the plugin on both.`)
       }
-      this.muxes.set(machine.id, mux)
-      const previous = channel.onEnd
-      channel.onEnd = (end) => {
-        if (this.muxes.get(machine.id) === mux) this.muxes.delete(machine.id)
-        previous(end)
-      }
-      this.checks.set(machine.id, { status: 'online', hello, checkedAt: now() })
-      return hello
+      return { hello, mux }
     } catch (error) {
+      this.unlinkIfUnused(machine.relayUrl)
       throw refusal(error)
+    }
+  }
+
+  /** Keep a multiplexer as the machine's connection until its channel ends. */
+  private adopt(machineId: string, mux: Mux): void {
+    this.muxes.set(machineId, mux)
+    const channel = mux.channel
+    const previous = channel.onEnd
+    channel.onEnd = (end) => {
+      if (this.muxes.get(machineId) === mux) this.muxes.delete(machineId)
+      previous(end)
     }
   }
 
@@ -680,8 +698,7 @@ export class AioService extends TypertRemoteService {
     const machines = (await this.state()).machines
     await Promise.all(machines.map(async (machine) => {
       try {
-        const mux = await this.machineMux(machine.id)
-        const hello = await mux.call('hello', {}, this.config.requestTimeoutMs) as MachineHello
+        const hello = await this.request(machine.id, 'hello', {}, this.config.requestTimeoutMs) as MachineHello
         this.checks.set(machine.id, hello.protocol === PROTOCOL_VERSION
           ? { status: 'online', hello, checkedAt: now() }
           : { status: 'incompatible', error: `protocol ${hello.protocol}`, checkedAt: now() })

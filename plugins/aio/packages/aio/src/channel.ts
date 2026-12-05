@@ -5,6 +5,8 @@
  *   HS1  A→B  [session id 8][A ephemeral public 32][pair id]
  *   HS2  B→A  [session id 8][B ephemeral public 32][MAC_B 32]
  *   HS3  A→B  [session id 8][MAC_A 32]
+ *   RESET     [session id 8]  — "I hold no such channel" (unknown session, or a revoked pairing);
+ *             unauthenticated, so at worst a relay uses it to make a machine handshake again.
  * PSK = SHA-256(token); B stores only this digest. Keys come from
  * HKDF-SHA256(X25519 shared secret, salt = PSK, info = transcript); a relay
  * that swaps a public key cannot produce a valid MAC, so it can neither read,
@@ -18,7 +20,7 @@ import {
 import type { KeyObject } from 'node:crypto'
 
 /** Payload kinds inside a relay frame. */
-const Kind = { hs1: 1, hs2: 2, hs3: 3, data: 4 } as const
+const Kind = { hs1: 1, hs2: 2, hs3: 3, data: 4, reset: 5 } as const
 
 const SESSION_ID_BYTES = 8
 const KEY_BYTES = 32
@@ -37,6 +39,8 @@ export type ChannelEnd =
   | 'unreachable'
   /** A frame failed decryption or arrived out of order. */
   | 'corrupt'
+  /** The other side no longer holds this channel; a new handshake is needed and nothing sent was processed. */
+  | 'stale'
 
 /** A channel that could not be opened, or ended, and why. */
 export class ChannelError extends Error {
@@ -273,6 +277,12 @@ export class ChannelEndpoint {
     if (kind === Kind.data) {
       const channel = this.channels.get(key)
       if (channel?.peerAddress === from) channel.receive(payload)
+      else this.options.send(from, Buffer.concat([Buffer.from([Kind.reset]), sessionId]))
+      return
+    }
+    if (kind === Kind.reset) {
+      const channel = this.channels.get(key)
+      if (channel?.peerAddress === from) channel.end('stale')
       return
     }
     if (kind === Kind.hs1) this.hs1(from, Buffer.from(sessionId), rest)
@@ -302,7 +312,9 @@ export class ChannelEndpoint {
    */
   endPeer(peerId: string): void {
     for (const channel of [...this.channels.values()]) {
-      if (this.peerOf.get(channel) === peerId) channel.end('unauthorized')
+      if (this.peerOf.get(channel) !== peerId) continue
+      this.options.send(channel.peerAddress, Buffer.concat([Buffer.from([Kind.reset]), channel.sessionId]))
+      channel.end('unauthorized')
     }
   }
 

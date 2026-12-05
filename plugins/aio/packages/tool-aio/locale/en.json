@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "All-in-one",
-    "description": "Connect several DSH machines so one can browse and operate another's workspaces."
+    "title": "All-in-one tools",
+    "description": "Lets the agent list connected machines, read, write, and transfer files in their workspaces, and hand tasks to their agents."
   }
 }

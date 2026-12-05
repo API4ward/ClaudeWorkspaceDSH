@@ -189,6 +189,8 @@ export class Mux {
   private readonly streams = new Map<number, MuxStream>()
   private readonly results = new Map<number, { resolve: (value: unknown) => void; reject: (failure: RpcFailure) => void }>()
   private nextId = 1
+  /** Why the channel ended, once it has. */
+  private endedWith: string | undefined
 
   /**
    * @param channel - the encrypted channel.
@@ -205,6 +207,7 @@ export class Mux {
     channel.onMessage = (message) => { this.receive(message) }
     const previous = channel.onEnd
     channel.onEnd = (end) => {
+      this.endedWith = end
       for (const stream of [...this.streams.values()]) {
         stream.finish()
         stream.on.reset?.(`the connection to the other machine ended (${end})`)
@@ -268,7 +271,7 @@ export class Mux {
       })
       stream.on.reset = (message) => {
         settle()
-        reject(new RpcError('unreachable', message))
+        reject(new RpcError(this.endedWith === 'stale' ? 'stale' : 'unreachable', message))
       }
     })
   }
@@ -334,7 +337,7 @@ export class Mux {
       const stream = new MuxStream(header.s, this)
       this.streams.set(header.s, stream)
       const { t: _t, s: _s, ...open } = header
-      this.serve(open as StreamOpen, stream)
+      this.serve(open, stream)
       return
     }
     const stream = this.streams.get(header.s)
