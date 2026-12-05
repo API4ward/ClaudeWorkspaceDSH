@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-client-aio",
-  "description": "All-in-one page in the DSH client: TODO what the page shows",
+  "description": "All-in-one page: the connected DSH machines, their workspaces, pairing, and each machine's web interface inside this one.",
   "version": "0.2.1-rc.5",
   "publishConfig": {
     "access": "public"
@@ -55,8 +55,8 @@
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "@testing-library/react": "^16.3.3",
     "clsx": "^2.1.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
   },
   "dsh": {
     "client": {
