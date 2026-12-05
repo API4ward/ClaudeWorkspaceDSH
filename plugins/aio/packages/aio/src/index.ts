@@ -48,18 +48,15 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** TLS files of the built-in relay. */
-export interface TlsFiles {
-  certFile: string
-  keyFile: string
-}
-
 /** Settings of the relay this machine can run. */
 export interface RelayServerConfig {
   enabled: boolean
   host: string
   port: number
-  tls?: TlsFiles
+  /** PEM certificate chain; with `tlsKeyFile` the relay serves wss. Empty for none. */
+  tlsCertFile: string
+  /** PEM private key. Empty for none. */
+  tlsKeyFile: string
   publicUrl: string
 }
 
@@ -145,9 +142,10 @@ export class AioService extends TypertRemoteService {
       enabled: z.boolean().default(false),
       host: z.string().default('127.0.0.1'),
       port: z.natural().max(65_535).default(7400),
-      tls: z.object({ certFile: z.string().required(), keyFile: z.string().required() }),
+      tlsCertFile: z.string().default(''),
+      tlsKeyFile: z.string().default(''),
       publicUrl: z.string().default(''),
-    }).default({ enabled: false, host: '127.0.0.1', port: 7400, publicUrl: '' }),
+    }).default({ enabled: false, host: '127.0.0.1', port: 7400, tlsCertFile: '', tlsKeyFile: '', publicUrl: '' }),
     allowInsecureTransport: z.boolean().default(false),
     requestTimeoutMs: z.natural().min(1000).max(600_000).default(30_000),
     maxTransferBytes: z.natural().min(1024).max(512 * 1024 * 1024).default(20 * 1024 * 1024),
@@ -180,11 +178,14 @@ export class AioService extends TypertRemoteService {
       // Fail the load loudly on a listener that breaks the transport rules.
       const problem = listenProblem({
         host: config.relayServer.host,
-        tls: config.relayServer.tls !== undefined,
+        tls: config.relayServer.tlsCertFile !== '' && config.relayServer.tlsKeyFile !== '',
         allowInsecure: config.allowInsecureTransport,
         allowWildcard: false,
       })
       if (problem !== undefined) throw new Error(`aio: relayServer: ${problem}`)
+      if ((config.relayServer.tlsCertFile === '') !== (config.relayServer.tlsKeyFile === '')) {
+        throw new Error('aio: relayServer.tlsCertFile and relayServer.tlsKeyFile go together')
+      }
     }
     if (config.relayServer.publicUrl !== '') {
       const problem = relayUrlProblem(config.relayServer.publicUrl, config.allowInsecureTransport)
@@ -427,7 +428,7 @@ export class AioService extends TypertRemoteService {
         key,
         allowInsecure: this.config.allowInsecureTransport,
         allowWildcard: false,
-        ...settings.tls === undefined ? {} : { tls: { cert: readFileSync(settings.tls.certFile), key: readFileSync(settings.tls.keyFile) } },
+        ...settings.tlsCertFile === '' ? {} : { tls: { cert: readFileSync(settings.tlsCertFile), key: readFileSync(settings.tlsKeyFile) } },
         log: (level, message) => { this.ctx.logger[level]('%s', message) },
       })
       await server.listen()
