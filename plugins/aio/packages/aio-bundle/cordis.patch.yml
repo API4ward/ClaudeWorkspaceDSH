@@ -1,0 +1,8 @@
+# All-in-one. Enable or disable it in Plugins; the rows load only while the profile selects this bundle.
+- insert:
+    - id: aio
+      name: '@deepseek-ai/dsh-aio'
+    - id: tool-aio
+      name: '@deepseek-ai/dsh-tool-aio'
+    - id: client-aio
+      name: '@deepseek-ai/dsh-client-aio'
