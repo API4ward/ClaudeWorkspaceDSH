@@ -89,6 +89,8 @@ interface MachineSecret {
 /** One relay connection with its channel endpoint. */
 interface RelayLink {
   readonly url: string
+  /** Access key; it identifies the relay across spellings of its URL. */
+  readonly key: string
   readonly connection: RelayConnection
   readonly endpoint: ChannelEndpoint
   state: RelayState
@@ -319,6 +321,20 @@ export class AioService extends TypertRemoteService {
     })
   }
 
+  /**
+   * Read the access key of the relay this machine runs, for another machine's external-relay setting.
+   * @returns the key.
+   * @throws {RemoteError} `aio/refused` with `not-found` when the built-in relay is not running.
+   */
+  @Remote
+  async relayServerKey(): Promise<string> {
+    return remote(async () => {
+      const key = this.relayServer === undefined ? undefined : await this.readSecret(RELAY_SERVER_KEY)
+      if (key === undefined) throw new AioError('not-found', 'The built-in relay is not running.')
+      return key
+    })
+  }
+
   // --- Native API (the tools) ----------------------------------------------------
 
   /**
@@ -526,10 +542,26 @@ export class AioService extends TypertRemoteService {
         }
       },
     }, local)
-    const link: RelayLink = { url, connection, endpoint, state: connection.state }
+    const link: RelayLink = { url, key, connection, endpoint, state: connection.state }
     holder.link = link
     this.links.set(url, link)
     return link
+  }
+
+  /**
+   * The URL under which this machine is already connected to a relay. A relay admits one connection per
+   * address, so a relay reached under another spelling of its URL (an IP, a host name, a public address;
+   * recognized by its access key) must be used through the existing connection.
+   * @param url - relay URL from a pairing code.
+   * @param key - that relay's access key.
+   * @returns the URL of the open connection to the same relay, else `url`.
+   */
+  private connectedRelayUrl(url: string, key: string): string {
+    if (this.links.has(url)) return url
+    for (const link of this.links.values()) {
+      if (link.key === key) return link.url
+    }
+    return url
   }
 
   private unlink(url: string): void {
@@ -629,13 +661,14 @@ export class AioService extends TypertRemoteService {
     if (problem !== undefined) throw new AioError('invalid-input', `The pairing code's relay: ${problem}.`)
     const state = await this.state()
     if (parsed.address === state.address) throw new AioError('invalid-input', 'This pairing code was issued by this machine.')
-    const existing = state.machines.find(m => m.address === parsed.address && m.relayUrl === parsed.relayUrl)
+    const relayUrl = this.connectedRelayUrl(parsed.relayUrl, parsed.relayKey)
+    const existing = state.machines.find(m => m.address === parsed.address && m.relayUrl === relayUrl)
     const id = existing?.id ?? randomId('', 4)
     const secret: MachineSecret = { token: parsed.token, relayKey: parsed.relayKey }
     const machine: StoredMachine = {
       id,
       name: name.trim().slice(0, 80),
-      relayUrl: parsed.relayUrl,
+      relayUrl,
       address: parsed.address,
       pairId: parsed.pairId,
       tokenHint: parsed.token.slice(-4),

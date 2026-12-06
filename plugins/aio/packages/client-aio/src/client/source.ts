@@ -25,6 +25,7 @@ export interface AioRemote {
   issuePairing: (name: string) => Promise<RemoteResult<IssuedPairing>>
   revokePeer: (peerId: string) => Promise<RemoteResult<AioSnapshot>>
   setHomeRelay: (url: string, key: string) => Promise<RemoteResult<AioSnapshot>>
+  relayServerKey: () => Promise<RemoteResult<string>>
 }
 
 /** Everything bound into the page. */
@@ -42,6 +43,8 @@ export interface AioInjected {
   issuePairing: (name: string) => Promise<{ code: string } | { error: string }>
   revokePeer: (peerId: string) => Promise<ActionResult>
   setHomeRelay: (url: string, key: string) => Promise<ActionResult>
+  /** Read the access key of the built-in relay; returns the key, or the failure message. */
+  relayServerKey: () => Promise<{ key: string } | { error: string }>
 }
 
 /** Reads and changes the Host state for the page. */
@@ -90,6 +93,10 @@ export class AioSource {
     },
     revokePeer: peerId => this.change(this.remote.revokePeer(peerId)),
     setHomeRelay: (url, key) => this.change(this.remote.setHomeRelay(url, key)),
+    relayServerKey: async () => {
+      const result = await this.remote.relayServerKey()
+      return result.ok ? { key: result.value } : { error: result.error.message }
+    },
   }
 
   /** Stop updating the store. */

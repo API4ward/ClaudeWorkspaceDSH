@@ -27,7 +27,7 @@ Switch this bundle on in **Plugins** on every machine you want to join. Machine 
 ## Use this package
 
 1. **Install and switch on** All-in-one on A and on B.
-2. **Choose the relay.** Either let one machine run it (plugin setting `relayServer.enabled`, plus `host`, `port`, TLS files, and `publicUrl`), or run the standalone relay (`npx @api4ward/dsh-aio-relay`, see its README) and enter its address and access key on B's All-in-one page under *External relay*. The page shows whether B is connected.
+2. **Choose the relay.** Either let one machine run it (plugin setting `relayServer.enabled`, plus `host`, `port`, TLS files, and `publicUrl`), or run the standalone relay (`npx @api4ward/dsh-aio-relay`, see its README) and enter its address and access key on B's All-in-one page under *External relay*. When A runs the relay and B is the machine to be reached, A's page shows the relay address and, under *Show access key*, the key for B. The address must be one the other machines can reach (a LAN IP or `publicUrl`, not `127.0.0.1`): pairing codes carry it. The page shows whether B is connected.
 3. **Pair.** On B's All-in-one page, under *Allow other machines to connect*, enter A's name and issue a pairing code. It is shown once.
 4. **Add.** On A's All-in-one page, paste the code under *Add a machine*. B appears with its workspaces.
 5. **Operate.** *Open here* shows B's DSH inside A's page; *Open in new tab* opens it at A's `/aio/m/<machine>/`. In A's sessions, the agent can use the `aio_*` tools.

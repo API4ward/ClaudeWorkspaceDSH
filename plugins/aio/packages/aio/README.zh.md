@@ -32,6 +32,7 @@ kind: "package-reference"
 | `addMachine(code, name)` / `removeMachine(id)` | 用配对码添加（握手成功前什么都不保存）/ 移除并删除其密钥 |
 | `issuePairing(name)` / `revokePeer(id)` | 生成只显示一次的配对码 / 吊销并立即断开 |
 | `setHomeRelay(url, key)` | 经外部中继可被连接；URL 为空则停止 |
+| `relayServerKey()` | 内置中继的访问密钥，填到另一台机器的“外部中继”里用 |
 
 拒绝统一为 `RemoteError('aio/refused', …, { code })`，code 为 `invalid-input`、`not-found`、`unreachable`、`unauthorized`、`incompatible`、`outside-workspace`、`too-large`、`timeout`、`remote-failed`。
 

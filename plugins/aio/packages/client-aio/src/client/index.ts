@@ -32,6 +32,7 @@ function registerUi(ctx: Context): () => void {
     issuePairing: name => remote.issuePairing(name),
     revokePeer: peerId => remote.revokePeer(peerId),
     setHomeRelay: (url, key) => remote.setHomeRelay(url, key),
+    relayServerKey: () => remote.relayServerKey(),
   })
   const injected: AioInjected = { hooks: { aio: source.state }, ...source.actions }
   const t = ctx.locale.bind(NS)

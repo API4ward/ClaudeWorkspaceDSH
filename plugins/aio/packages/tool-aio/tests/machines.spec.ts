@@ -255,6 +255,23 @@ it('issues no pairing while the machine is unreachable, and checks relay address
   expect((await alone.aio.setHomeRelay('', '')).home.mode).toBe('off')
 })
 
+it('reaches a machine through this machine\'s own relay when the code spells the relay differently', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'aio-shared-relay-'))
+  roots.push(root)
+  const a = await machine(root, 'A', true)
+  await until(() => a.aio.snapshot(), s => s.home.status === 'online')
+  const port = new URL((await a.aio.snapshot()).relayServer.url!).port
+  const b = await machine(root, 'B', false)
+  await expect(b.aio.relayServerKey()).rejects.toMatchObject({ details: { code: 'not-found' } })
+  // A is connected to its relay as 127.0.0.1; B names the same relay as localhost.
+  await b.aio.setHomeRelay(`ws://localhost:${port}/aio-relay/v1`, await a.aio.relayServerKey())
+  await until(() => b.aio.snapshot(), s => s.home.status === 'online')
+  const issued = await b.aio.issuePairing('A')
+  const added = await a.aio.addMachine(issued.code, '')
+  expect(added.machines).toMatchObject([{ name: 'B', status: 'online', relay: `127.0.0.1:${port}` }])
+  expect((await a.aio.snapshot()).relayServer.clients).toBe(2)
+})
+
 it('closes the relay and removes the tools when unloaded', async () => {
   const { a, b } = await setup()
   const owner = await agent(a)

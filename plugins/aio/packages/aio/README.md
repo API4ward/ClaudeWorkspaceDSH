@@ -32,6 +32,7 @@ Switch on the bundle; settings are listed in the [bundle README](../aio-bundle/R
 | `addMachine(code, name)` / `removeMachine(id)` | Add a machine from its pairing code (nothing is stored unless the handshake succeeds) / forget it and its secrets |
 | `issuePairing(name)` / `revokePeer(id)` | Issue a code shown once / revoke and disconnect at once |
 | `setHomeRelay(url, key)` | Be reachable through an external relay; empty URL stops |
+| `relayServerKey()` | Access key of the built-in relay, for another machine's external-relay setting |
 
 Refusals are `RemoteError('aio/refused', …, { code })` with `invalid-input`, `not-found`, `unreachable`, `unauthorized`, `incompatible`, `outside-workspace`, `too-large`, `timeout`, or `remote-failed`.
 

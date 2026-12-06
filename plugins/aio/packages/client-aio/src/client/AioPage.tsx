@@ -178,13 +178,14 @@ function AddMachine({ t, addMachine }: AioPageProps): ReactNode {
   )
 }
 
-function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay }: SectionProps): ReactNode {
+function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay, relayServerKey }: SectionProps): ReactNode {
   const [peerName, setPeerName] = useState('')
   const [issued, setIssued] = useState<string | undefined>(undefined)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [relayUrl, setRelayUrl] = useState('')
   const [relayKey, setRelayKey] = useState('')
+  const [serverKey, setServerKey] = useState<string | undefined>(undefined)
   const { home, relayServer } = snapshot
   const issue = async (): Promise<void> => {
     setError(undefined)
@@ -201,6 +202,12 @@ function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay }: SectionP
     setError(await setHomeRelay(url, key))
     setRelayKey('')
   }
+  const showServerKey = async (): Promise<void> => {
+    setError(undefined)
+    const result = await relayServerKey()
+    if ('error' in result) setError(result.error)
+    else setServerKey(result.key)
+  }
   const serverState = relayServer.listening
     ? t('relay.listening', { url: relayServer.url ?? '', clients: String(relayServer.clients) })
     : relayServer.error === undefined ? t('relay.stopped') : t('relay.error', { error: relayServer.error })
@@ -216,6 +223,17 @@ function Share({ t, snapshot, issuePairing, revokePeer, setHomeRelay }: SectionP
         </p>
       )}
       <p className={css.muted}>{t('relay.server', { state: serverState })}</p>
+      {relayServer.listening && (serverKey === undefined
+        ? <div className={css.actions}><Button variant="outline" size="sm" onClick={() => { void showServerKey() }}>{t('relay.key.show')}</Button></div>
+        : (
+          <div className={css.issued}>
+            <p className={css.muted}>{t('relay.key.hint')}</p>
+            <Input readOnly value={serverKey} spellCheck={false} data-testid="aio-relay-key" onFocus={(event) => { event.target.select() }} />
+            <div className={css.actions}>
+              <Button variant="ghost" size="sm" onClick={() => { setServerKey(undefined) }}>{t('relay.key.hide')}</Button>
+            </div>
+          </div>
+        ))}
       <p className={css.muted}>{t('home.address', { address: home.address })}</p>
 
       <h4>{t('external.title')}</h4>
