@@ -28,3 +28,14 @@
   - 内置中继的访问密钥以前只在凭据库里，B 要把 A 的中继设成“外部中继”时拿不到。现在页面上有 **显示访问密钥**（Remote `relayServerKey`）。
   - 跨机器用不了的配置：中继监听 127.0.0.1 时（或者外部中继地址写成 127.0.0.1），配对码里带的就是回环地址，别的机器拿到后会去连它自己。只适合单机试跑；TRIAL.md 要求填局域网 IP。B 的 web 界面只绑 127.0.0.1 没问题（转发走通道，不走网络）。
   - 填完“外部中继”后，状态要等下一次刷新（20 秒）才会从“正在连接”变成“已连接”。
+
+## 2026-12-08
+
+- 桌面版安装：`kit.sh install-desktop <名字> [<中继IP>]` / `desktop-config` / `uninstall-desktop`，只用 app 本身（Electron 的 `ELECTRON_RUN_AS_NODE=1` 跑 JS 改写 bundle 依赖，系统 tar 重新打包，app 内的 `runtime/cli/bin/dsh plugin --profile desktop add`）。已有命令行 dsh：`DSH_BIN`、`DSH_HOME`、`DSH_PROFILE`。
+- 踩坑：
+  - 桌面版 0.2.2-rc.5 的插件详情页对这个插件只有开关，没有设置表单（组件行的“配置”只给登记了配置视图的组件）。设置改写进 `$DSH_HOME/profiles/desktop/cordis.patch.yml`（profile 的用户补丁层，桌面版运行后会保留别人的条目）。
+  - 桌面版运行中的判断：进程命令行以 `…/Contents/MacOS/DeepSeek Harness` 开头（主进程和 Host 子进程），排除 app 自己的 CLI（`dsh-desktop-host/lib/cli.js`）。profile 的 `lock` 文件只在启动准备期间存在，不能用来判断。
+  - 试跑桌面版不碰 owner 的实例：`DSH_HOME=<.dshw 下> ".../MacOS/DeepSeek Harness" --user-data-dir=<.dshw 下>`，单实例锁跟着 userData 走。Host 把带 token 的地址打到 stdout，可以用 Playwright 直接操作。SIGTERM 能正常退出。
+  - 但桌面版会在 `~/Documents/deepseek-harness/default-workspace` 建默认工作区（不看 `DSH_HOME`），试跑后要 rmdir；下次先在 profile 的补丁层设 `workspace-controller.documentsDirectory`。
+  - 链接到 pnpm 生成的 `.bin/dsh` shim 不可靠（shim 按 `$0` 找路径），所以用 `DSH_BIN` 而不是让用户建符号链接。
+- 本机验证（`.dshw/run/aio-desktop/`，只用 PATH=/usr/bin:/bin）：未初始化/运行中/找不到 app 都拒绝；安装后桌面版里插件“运行中”；B=桌面版（系统分配端口）经独立中继、以及桌面版自己按补丁运行中继（:7412、machineName 生效）两种方式，A（web dsh）配对、“在这里打开”显示 B 的界面；卸载后补丁项删除、桌面版正常启动、侧栏没有多机合一。已有命令行路径：`DSH_BIN` + 自己的 `DSH_HOME` 安装并启动成功。
