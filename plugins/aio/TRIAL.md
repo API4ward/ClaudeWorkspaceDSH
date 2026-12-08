@@ -142,8 +142,16 @@ B → “外部中继”：地址 `ws://<R的IP>:7400/aio-relay/v1`，密钥是 
 
 ## 换新版试跑包
 
-新包的插件版本号没变（0.1.0），解压到旧文件夹里会被当成“已经装好”而跳过安装，所以每台机器都用**新文件夹**：
+新包的插件版本号没变（0.1.0）。从这一版起，`kit.sh` 按包的 SHA256SUMS 判断装的是不是这个包：新包解压到旧文件夹上，下一次 `server`/`slaver` 会先删掉已装的插件再装新的，`relay` 会重新解出中继。`home/`、`relay.key`、`kit.state`、配对记录都留着，不用重新配对。
 
 1. 停掉 DSH（Ctrl-C；桌面版 Cmd+Q）和中继（前台的 Ctrl-C；`--background` 的 `./kit.sh stop`）。
-2. 在旧文件夹里 `./kit.sh uninstall`（旧包没有这个命令就跳过），然后把旧文件夹改名留作备份（`mv ~/aio-trial ~/aio-trial.old`）。
-3. 按 **0. 准备** 解压新包，用 `./kit.sh relay|server|slaver ...` 重新安装。中继的访问密钥会变（新文件夹里新生成 `relay.key`）；想沿用旧密钥就先把旧文件夹的 `trial-kit/relay.key` 拷过来。配对记录在 DSH 的 home 里：kit 自己的 home 在旧文件夹里，所以要重新配对。
+2. 把新包解压到同一个位置：`tar xzf aio-trial-kit-0.1.0.tar.gz -C ~/aio-trial`（覆盖 `kit.sh`、`packages/`、`TRIAL.md`、`SHA256SUMS`）。
+3. 按原来的模式再执行一次：`./kit.sh relay ...`、`./kit.sh server|slaver <名字> <IP>`（输出里有 “replacing the installed plugin with this kit's build”），然后 `./kit.sh start` 或打开桌面版。
+
+想留一份旧的：先 `cp -R ~/aio-trial/trial-kit ~/aio-trial/trial-kit.old`。
+
+## 远端没有桌面（只用 tailscale serve 打开界面）
+
+`./kit.sh server|slaver ... --public-url https://<主机>.<tailnet>.ts.net:3443/`：DSH 仍只监听 127.0.0.1，打印的地址换成这个 URL，并把它的主机名加进 `--trusted-host`（记进 `kit.state`，之后 `./kit.sh start` 自动带上）。对应的 `tailscale serve --https=3443 http://127.0.0.1:3100` 自己配。
+
+`NODE=/path/to/node PNPM=/path/to/pnpm(.mjs)`：不用 PATH 上的 node/pnpm（`.mjs` 用 `NODE` 运行），也记进 `kit.state`。

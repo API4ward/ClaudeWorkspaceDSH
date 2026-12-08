@@ -72,3 +72,26 @@
   - 真 DSH（`.dshw/run/soak/`）：独立中继，B 直连，A 经限速代理连，A 反复“在这里打开”B。40 KB/s 下旧中继在加载 B 的界面时把 A 踢了；新中继 7 分钟 4 次加载（7 MB）没有断开。150 KB/s 下旧中继也没踢（加载被请求往返限住，平均只有 26 KB/s，队列不深），说明现场的链路比这更慢或更抖。
   - Linux x64（docker `--platform linux/amd64`，node 24.23、pnpm 11.28.5）：全新安装有 `runtime/node_modules/.bin/dsh`，`start`、`collect`（token 已替换）正常。容器里没有 `ip` 命令时 IP 列表退回 `hostname -I`（没有网卡名）；`ip -4 -o addr` 的解析用 AWS 那台的网卡（ens5、docker0、br-*、tailscale0）伪造输出验证。容器里没法建 tailscale0，所以中继监听 100.x 只靠单测和现场日志（现场 AWS 的中继就监听在 100.82.2.33）。
   - 没测：真的 DERP 链路；桌面版那一侧（这次 Mac 一侧是命令行 slaver，`.dshw/run/live`）。
+
+## 2026-12-08（两台真机调试环境，真 DERP 链路验证）
+
+- 调试环境：`scripts/remote.sh`（部署到远端、tmux 窗口里启停、看日志/断开统计、自动重连的 ssh 隧道、两边 collect、本机桌面版的退出/安装/打开）和 `scripts/remote-trial.mjs`（Playwright 同时操作两边：配对、互相“在这里打开”、文件工具、问对方 agent、浸泡），说明在 `DEBUG.md`。拓扑按 owner 的要求：aws-london 的 `~/aio-trial/trial-kit` 跑独立中继（:7400，沿用旧 kit 的密钥）+ server（内置中继 :7401），在 tmux 会话 `dsh` 的 `relay`/`web` 窗口；Mac 是 owner 的桌面版（0.2.2-rc.5）里的 slaver，外部中继填 :7400。旧 kit 改名为 `~/aio-trial/trial-kit.old-20261208`，原来的 `run-web.sh`（owner 自己 `~/.dsh` 的 dsh web）停了没删。
+- kit 的修复：
+  - 新包解压到旧文件夹上不会换掉已装的插件和中继：插件版本号一样（0.1.0），`plugin_current` 只看 bundle 路径，中继只看 `relay-run/version`。现在按 `SHA256SUMS` 的 cksum 记一个戳（`local/stamp`、`relay-run/version`），不一致就先 `plugin remove` 再装、重新解出中继；`home/`、`relay.key`、配对都留着。TRIAL.md 的“换新版试跑包”改成直接覆盖解压。
+  - `--public-url URL`（server/slaver/config/start，记进 `kit.state`）：远端只能经 `tailscale serve` 打开界面时，传给 dsh 的 `--public-url` 和 `--trusted-host`。
+  - `NODE`/`PNPM`：指定 node 和 pnpm（`.mjs` 用 NODE 运行），放到 PATH 最前面，记进 `kit.state`。
+  - `pack-trial-kit.sh` 用 `tar --no-xattrs`：macOS 的 tar 带上 `com.apple.provenance`，Linux 解压时每个文件一条警告。
+- 踩坑（调试工具）：
+  - DSH 自带的 `llm-mock-server` 按请求顺序出脚本，DSH 的会话标题请求（没有 tools）先到，把工具调用吃掉了，主请求拿到的是结束语。改成脚本里自己的 Messages API mock：没 tools 的回标题，带工具结果的回结束语，其余回工具调用。
+  - ssh 配置里 `ControlMaster auto`：`ssh -N -L` 会把转发挂到已有的主连接上然后退出，转发一直留着（`ssh -O cancel -L ...` 清掉）。隧道用 `ControlMaster=no`。
+  - 隧道在链路忙时（Mac 正经 DERP 收发界面）ssh 到 EC2 的连接 90 秒没响应被 ServerAlive 断掉，远端界面“重新连接中”，看起来像 aws-london 打不开 Mac 的界面。隧道改成自动重连的循环。
+  - `Network.setCacheDisabled` 之后第二次起“在这里打开”几乎全从浏览器缓存来（两次加载经链路不到 1 MB）；每次加载前 `Network.clearBrowserCache`，每次都是完整的 5.6 MB / 2.9 MB。
+  - 没有模型 key 的 DSH 首页弹“开始使用”对话框，挡住侧栏；脚本按 Escape。
+  - 工作间根的 npm dsh 在桌面版运行时的 node 24.21 下启动失败（找不到 `node-addon-require-builtin` 的预编译包），命令行彩排用系统 node。
+  - 桌面版的 slaver 安装时 pnpm 顺手删掉了 desktop profile 里一个孤立的依赖 `aio-trial-kit-0.1.0.tar.gz 0.0.0`（之前有人把整个 kit 压缩包当插件加过）。
+- 验证（真链路：Mac “mini” ↔ aws-london 走 Tailscale DERP “qnap”，全程没有直连）：
+  - 命令行彩排（Mac 一侧隔离 home + mock 模型）：配对、互相打开、两个方向各 7 项（list/read/write/upload/download/工作区外被拒/ask_agent）全部通过，每项 2–7 秒。
+  - 桌面版：配对（两边各 2 秒）；Mac 打开 aws-london 83 秒、aws-london 打开 Mac 25 秒；aws-london（mock）对 Mac 的 7 项全部通过（ask_agent 由桌面版 owner 配置的真模型回答）；桌面版的真模型按中文提示调用 `aio_ask_agent` 问 aws-london 的 agent、用 `aio_write_file` 在 aws-london 写文件，都通过。
+  - 浸泡 20.1 分钟（09:05–09:25 UTC）：19 次完整加载（Mac→aws-london 10 次 39–83 秒，平均 65 秒，每次收 5.6 MB；aws-london→Mac 9 次 12–24 秒，平均 19 秒，每次发 2.9 MB），共经链路 87 MB；38 次检查两边都“已连接”、对方都在线；中继日志这段时间没有断开。桌面版在独立中继上的连接从 08:58:05 起一直没断（那次断开是脚本每次都重新保存外部中继造成的，已改）。旧中继在同一条链路上每 60 秒左右断一次。
+  - 两边 `collect` 的 secret 扫描都干净。
+- 没测：内置中继（:7401）不写连接/断开日志，Mac 作为 A 经它连 aws-london 的那条连接只能从界面状态看（一直在线）；桌面版那一侧作为 A 用 mock 跑全部 7 项（它用 owner 的真模型，只跑了 ask 和 write）。

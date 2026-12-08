@@ -10,6 +10,8 @@
 #                                   DSH + the plugin, connecting to a relay that runs on <relay-ip>:N
 # Afterwards:
 #   ./kit.sh start                  start DSH again with the saved settings (CLI; Desktop: open the app)
+#                                   --public-url URL (server/slaver/config/start): DSH is opened through a proxy
+#                                   such as `tailscale serve` at URL; passed as --public-url and --trusted-host
 #   ./kit.sh status                 what is installed here, and whether it is running
 #   ./kit.sh config [--name N] [--ip IP] [--port N]   change the name or the relay later
 #   ./kit.sh stop                   stop a relay started with --background
@@ -21,6 +23,8 @@
 #   desktop  DeepSeek Harness Desktop (macOS): the app's own runtime, its desktop profile
 #   cli      an existing dsh command (DSH_BIN, else dsh on PATH; DSH_HOME, DSH_PROFILE)
 #   kit      DSH __DSH_VERSION__ installed into runtime/ in this folder (needs Node and pnpm)
+# NODE=/path/to/node, PNPM=/path/to/pnpm(.mjs): use these instead of the ones on PATH (a pnpm.mjs runs with
+# NODE); recorded in kit.state like the rest.
 # Everything the kit creates stays in this folder (runtime/, home/, relay-run/, logs/, kit.state);
 # Desktop's profile is changed only by the plugin install and its cordis.patch.yml entry.
 set -euo pipefail
@@ -47,23 +51,23 @@ mkdir -p "$KIT/logs"
 
 # --- arguments ---------------------------------------------------------------------------------
 ARGS=()
-OPT_ENV=${KIT_ENV:-} OPT_PORT='' OPT_UI_PORT='' OPT_HOST='' OPT_NAME='' OPT_IP='' NO_START=no BACKGROUND=no
+OPT_ENV=${KIT_ENV:-} OPT_PORT='' OPT_UI_PORT='' OPT_HOST='' OPT_NAME='' OPT_IP='' OPT_PUBLIC_URL='' NO_START=no BACKGROUND=no
 CMD=${1:-help}
 [ $# -gt 0 ] && shift
 while [ $# -gt 0 ]; do
   case $1 in
-    --env | --port | --ui-port | --host | --name | --ip)
+    --env | --port | --ui-port | --host | --name | --ip | --public-url)
       [ $# -ge 2 ] || die "$1 needs a value"
       case $1 in
         --env) OPT_ENV=$2 ;; --port) OPT_PORT=$2 ;; --ui-port) OPT_UI_PORT=$2 ;;
-        --host) OPT_HOST=$2 ;; --name) OPT_NAME=$2 ;; --ip) OPT_IP=$2 ;;
+        --host) OPT_HOST=$2 ;; --name) OPT_NAME=$2 ;; --ip) OPT_IP=$2 ;; --public-url) OPT_PUBLIC_URL=$2 ;;
       esac
       shift 2 ;;
-    --env=* | --port=* | --ui-port=* | --host=* | --name=* | --ip=*)
+    --env=* | --port=* | --ui-port=* | --host=* | --name=* | --ip=* | --public-url=*)
       v=${1#*=}
       case $1 in
         --env=*) OPT_ENV=$v ;; --port=*) OPT_PORT=$v ;; --ui-port=*) OPT_UI_PORT=$v ;;
-        --host=*) OPT_HOST=$v ;; --name=*) OPT_NAME=$v ;; --ip=*) OPT_IP=$v ;;
+        --host=*) OPT_HOST=$v ;; --name=*) OPT_NAME=$v ;; --ip=*) OPT_IP=$v ;; --public-url=*) OPT_PUBLIC_URL=$v ;;
       esac
       shift ;;
     --no-start) NO_START=yes; shift ;;
@@ -84,8 +88,8 @@ done
 
 # --- saved settings ----------------------------------------------------------------------------
 # kit.state: where DSH runs and what this machine does; written by server/slaver/install.
-S_ENV='' S_MODE='' S_NAME='' S_IP='' S_RELAY_PORT='' S_UI_PORT='' S_DSH_BIN='' S_DSH_HOME='' S_DSH_PROFILE=''
-S_DESKTOP_APP='' S_DESKTOP_HOME=''
+S_ENV='' S_MODE='' S_NAME='' S_IP='' S_RELAY_PORT='' S_UI_PORT='' S_DSH_BIN='' S_DSH_HOME='' S_DSH_PROFILE='' S_PUBLIC_URL=''
+S_DESKTOP_APP='' S_DESKTOP_HOME='' S_NODE='' S_PNPM=''
 # shellcheck source=/dev/null
 [ -f "$STATE" ] && . "$STATE"
 R_HOST='' R_PORT=''
@@ -97,14 +101,39 @@ save_state() {
   [ "${ENV:-}" != cli ] || DSH_BIN=$DSH
   {
     echo "# written by ./kit.sh; ./kit.sh config changes it"
-    for k in ENV MODE NAME IP RELAY_PORT UI_PORT DSH_BIN DSH_HOME DSH_PROFILE DESKTOP_APP DESKTOP_HOME; do
+    for k in ENV MODE NAME IP RELAY_PORT UI_PORT DSH_BIN DSH_HOME DSH_PROFILE DESKTOP_APP DESKTOP_HOME PUBLIC_URL NODE PNPM; do
       eval "printf 'S_%s=%q\n' $k \"\${$k:-}\""
     done
   } > "$STATE"
 }
 
+# NODE / PNPM: put them first on PATH (as node and pnpm) for the kit and for the dsh it starts.
+NODE=${NODE:-$S_NODE} PNPM=${PNPM:-$S_PNPM}
+if [ -n "$NODE" ] || [ -n "$PNPM" ]; then
+  shim="$KIT/.shim"
+  rm -rf "$shim" && mkdir -p "$shim"
+  if [ -n "$NODE" ]; then
+    [ -x "$NODE" ] || die "NODE=$NODE is not an executable"
+    ln -s "$NODE" "$shim/node"
+  fi
+  if [ -n "$PNPM" ]; then
+    [ -f "$PNPM" ] || die "PNPM=$PNPM not found"
+    case $PNPM in
+      *.mjs | *.cjs | *.js) printf '#!/bin/sh\nexec %q %q "$@"\n' "${NODE:-node}" "$PNPM" > "$shim/pnpm"; chmod +x "$shim/pnpm" ;;
+      *) ln -s "$PNPM" "$shim/pnpm" ;;
+    esac
+  fi
+  PATH="$shim:$PATH"; export PATH
+fi
+
 UI_PORT=${OPT_UI_PORT:-${PORT:-${S_UI_PORT:-3100}}}
 RELAY_PORT=${OPT_PORT:-${RELAY_PORT:-${S_RELAY_PORT:-7400}}}
+PUBLIC_URL=${OPT_PUBLIC_URL:-$S_PUBLIC_URL}
+case $PUBLIC_URL in '' | http://* | https://*) ;; *) die "--public-url must start with http:// or https://" ;; esac
+
+# Which build of the packages this folder holds. A newer kit unpacked over an older one keeps home/,
+# kit.state and relay.key, and must replace the installed plugin and relay, which carry the same version.
+pkg_stamp() { cksum < "$KIT/SHA256SUMS" 2>/dev/null | awk '{print $1}'; }
 
 # --- versions ------------------------------------------------------------------------------------
 # The plugin accepts DSH >=0.2.1-rc.5 <0.3.0.
@@ -294,8 +323,11 @@ health_url() { echo "http://$1:$2/aio-relay/v1/health"; }
 # --- the plugin ----------------------------------------------------------------------------------
 profile_dir() { [ "$ENV" = desktop ] && desktop_profile || echo "$DSH_HOME/profiles/$DSH_PROFILE"; }
 plugin_installed() { [ -f "$(profile_dir)/package.json" ] && grep -q "\"@$SCOPE/dsh-aio-bundle\"" "$(profile_dir)/package.json"; }
-# Installed from this folder, this version: nothing to do.
-plugin_current() { plugin_installed && grep -q "file:$BUNDLE\"" "$(profile_dir)/package.json" && [ -f "$BUNDLE" ]; }
+# Installed from this folder, this build of the packages: nothing to do.
+plugin_current() {
+  plugin_installed && grep -q "file:$BUNDLE\"" "$(profile_dir)/package.json" && [ -f "$BUNDLE" ] \
+    && [ "$(cat "$KIT/local/stamp" 2>/dev/null)" = "$(pkg_stamp)" ]
+}
 
 # The bundle names its three packages by version (as published). Nothing is on npm yet, so point them
 # at the tarballs in packages/ by absolute file: path (this machine's path), and repack with tar.
@@ -318,6 +350,7 @@ fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n')
 JS
   (cd "$stage" && COPYFILE_DISABLE=1 tar czf "$BUNDLE" package)
   rm -rf "$stage"
+  pkg_stamp > "$KIT/local/stamp"
 }
 
 install_dsh() { # kit environment: DSH into runtime/
@@ -349,14 +382,21 @@ install_plugin() {
       [ "$DSH_PROFILE" = web ] || note "profile '$DSH_PROFILE': the plugin's page and \"open here\" need a web profile" ;;
   esac
   if plugin_current; then echo "› the plugin $VERSION is already installed in $(profile_dir)"; return 0; fi
+  # Another build with the same version (a newer kit over this folder): remove it first, so the package
+  # manager does not keep the old files. Pairings and the relay key are in the home, not in the plugin.
+  if plugin_installed; then
+    echo "› replacing the installed plugin with this kit's build"
+    plugin_cli remove "@$SCOPE/dsh-aio-bundle"
+  fi
   make_bundle
   echo "› installing the plugin into $(profile_dir)"
-  if [ "$ENV" = desktop ]; then
-    DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop add "$BUNDLE"
-  else
-    mkdir -p "$DSH_HOME"
-    "$DSH" plugin --profile "$DSH_PROFILE" add "$BUNDLE"
-  fi
+  [ "$ENV" = desktop ] || mkdir -p "$DSH_HOME"
+  plugin_cli add "$BUNDLE"
+}
+
+plugin_cli() { # add|remove <what>
+  if [ "$ENV" = desktop ]; then DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop "$@"
+  else "$DSH" plugin --profile "$DSH_PROFILE" "$@"; fi
 }
 
 # --- settings ------------------------------------------------------------------------------------
@@ -480,10 +520,14 @@ start_dsh() {
   [ -x "$DSH" ] || die "dsh '$DSH' not found; run ./kit.sh server|slaver first"
   [ -f "$KIT/trial.patch.yml" ] || write_settings
   [ -n "${DEEPSEEK_API_KEY:-}" ] || note "DEEPSEEK_API_KEY is not set; set the model key in DSH's settings, or the agent cannot answer"
-  local log="$KIT/logs/dsh-$NAME.log"
-  echo "› DSH '$NAME' ($MODE; profile $DSH_PROFILE, home $DSH_HOME) on http://127.0.0.1:$UI_PORT (log: $log)"
+  local log="$KIT/logs/dsh-$NAME.log" extra=() authority
+  if [ -n "$PUBLIC_URL" ]; then
+    authority=${PUBLIC_URL#*://}; authority=${authority%%/*}
+    extra=(--public-url "$PUBLIC_URL" --trusted-host "$authority")
+  fi
+  echo "› DSH '$NAME' ($MODE; profile $DSH_PROFILE, home $DSH_HOME) on http://127.0.0.1:$UI_PORT${PUBLIC_URL:+, opened at $PUBLIC_URL} (log: $log)"
   echo "  open the URL with token= printed below; Ctrl-C stops"
-  "$DSH" "$DSH_PROFILE" --patch "$KIT/trial.patch.yml" --host 127.0.0.1 --port "$UI_PORT" --no-open 2>&1 | tee -a "$log"
+  "$DSH" "$DSH_PROFILE" --patch "$KIT/trial.patch.yml" --host 127.0.0.1 --port "$UI_PORT" --no-open ${extra[@]+"${extra[@]}"} 2>&1 | tee -a "$log"
 }
 
 config_cmd() {
@@ -506,13 +550,13 @@ relay_cmd() {
   host=${host:-0.0.0.0}
   case $OPT_ENV in desktop) [ -n "$DESKTOP_APP" ] || die "Desktop not found"; pick_node desktop-first ;; cli | kit) pick_node || true; [ "${NODE_CMD[0]:-}" = node ] || die "node not found" ;; *) pick_node desktop-first || die "no Node runtime: install Node (>=20) or DeepSeek Harness Desktop" ;; esac
   run_node -e 'process.exit(Number(process.versions.node.split(".")[0])>=20?0:1)' || die "the relay needs Node >= 20 ($(node_label))"
-  if [ ! -f "$run/node_modules/@$SCOPE/dsh-aio-relay/bin.js" ] || [ "$(cat "$run/version" 2>/dev/null)" != "$VERSION" ]; then
+  if [ ! -f "$run/node_modules/@$SCOPE/dsh-aio-relay/bin.js" ] || [ "$(cat "$run/version" 2>/dev/null)" != "$VERSION $(pkg_stamp)" ]; then
     ws=$(ls "$PKG"/ws-*.tgz 2>/dev/null | head -1)
     [ -n "$ws" ] || die "missing packages/ws-*.tgz"
     rm -rf "$run/node_modules" && mkdir -p "$run/node_modules/@$SCOPE/dsh-aio-relay" "$run/node_modules/ws"
     tar xzf "$PKG/$SCOPE-dsh-aio-relay-$VERSION.tgz" -C "$run/node_modules/@$SCOPE/dsh-aio-relay" --strip-components 1
     tar xzf "$ws" -C "$run/node_modules/ws" --strip-components 1
-    echo "$VERSION" > "$run/version"
+    echo "$VERSION $(pkg_stamp)" > "$run/version"
   fi
   [ -f "$key" ] || run_node -e 'const f=process.argv[1];require("node:fs").writeFileSync(f,"aiorelay_"+require("node:crypto").randomBytes(32).toString("base64url")+"\n",{mode:0o600})' "$key"
   printf 'R_HOST=%q\nR_PORT=%q\n' "$host" "$RELAY_PORT" > "$RELAY_STATE"
@@ -635,9 +679,9 @@ uninstall_cmd() {
   fi
   if plugin_installed; then
     echo "› removing the plugin from $(profile_dir)"
-    if [ "$ENV" = desktop ]; then DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop remove "@$SCOPE/dsh-aio-bundle"
-    else "$DSH" plugin --profile "$DSH_PROFILE" remove "@$SCOPE/dsh-aio-bundle"; fi
+    plugin_cli remove "@$SCOPE/dsh-aio-bundle"
   fi
+  rm -rf "$KIT/local"
   [ "$S_ENV" != "$ENV" ] || rm -f "$STATE"
   local home=$DESKTOP_HOME
   [ "$ENV" = desktop ] || home=$DSH_HOME

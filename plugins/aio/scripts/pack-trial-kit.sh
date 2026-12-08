@@ -33,7 +33,7 @@ chmod +x "$kit/kit.sh"
 cp "$here/TRIAL.md" "$kit/TRIAL.md"
 (cd "$kit/packages" && shasum -a 256 ./*.tgz > ../SHA256SUMS)
 archive="$here/dist/aio-trial-kit-$VERSION.tar.gz"
-COPYFILE_DISABLE=1 tar czf "$archive" -C "$here/dist" trial-kit
+COPYFILE_DISABLE=1 tar --no-xattrs -czf "$archive" -C "$here/dist" trial-kit
 
 "$ws/bin/dshw" pack "$NAME" --local >/dev/null
 "$here/scripts/pack-relay.sh" >/dev/null
