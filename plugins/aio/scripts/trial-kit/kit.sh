@@ -1,63 +1,274 @@
 #!/usr/bin/env bash
-# All-in-one two-machine trial kit (macOS / Linux). See TRIAL.md next to this file.
-# Everything it creates stays inside this folder: runtime/ (dsh), home/ (DSH_HOME), relay-run/, logs/;
-# the *-desktop commands change only Desktop's profile (desktop-backup/ keeps its patch file as it was).
+# All-in-one trial kit (macOS / Linux; not Windows). See TRIAL.md next to this file.
 #
-#   ./kit.sh doctor                     check Node, pnpm, and print this machine's LAN addresses
-#   ./kit.sh install                    install DSH __DSH_VERSION__ into runtime/ and the plugin from packages/
-#   ./kit.sh install-desktop <name> [<relay-ip>]  install the plugin into DeepSeek Harness Desktop (macOS; needs only
-#                                       the app) and set its name; with <relay-ip> Desktop runs the relay on <relay-ip>:$RELAY_PORT
-#   ./kit.sh desktop-config <name> [<relay-ip>]   change those settings later (Desktop must be quit)
-#   ./kit.sh uninstall-desktop          remove the plugin and its settings from Desktop
-#   ./kit.sh start <name> [<relay-ip>]  run DSH (web profile) on 127.0.0.1:$PORT; with <relay-ip> it also runs the relay on <relay-ip>:$RELAY_PORT
-#   ./kit.sh relay <ip>                 run the standalone relay on <ip>:$RELAY_PORT (no DSH needed)
-#   ./kit.sh collect                    pack logs into one file to send back
+# Modes (what this machine does):
+#   ./kit.sh relay [--port N] [--host IP] [--background]
+#                                   only the standalone relay; needs a Node runtime, no DSH
+#   ./kit.sh server <name> <lan-ip> [--port N]
+#                                   DSH + the plugin, and the plugin's built-in relay on <lan-ip>:N (default 7400)
+#   ./kit.sh slaver <name> <relay-ip> [--port N]
+#                                   DSH + the plugin, connecting to a relay that runs on <relay-ip>:N
+# Afterwards:
+#   ./kit.sh start                  start DSH again with the saved settings (CLI; Desktop: open the app)
+#   ./kit.sh status                 what is installed here, and whether it is running
+#   ./kit.sh config [--name N] [--ip IP] [--port N]   change the name or the relay later
+#   ./kit.sh stop                   stop a relay started with --background
+#   ./kit.sh uninstall              remove the plugin and its settings (and the relay) again
+#   ./kit.sh doctor                 which environment and mode this machine uses, and what is missing
+#   ./kit.sh collect                pack logs into one file to send back
+#
+# Where DSH runs (picked automatically; override with --env desktop|cli|kit or KIT_ENV):
+#   desktop  DeepSeek Harness Desktop (macOS): the app's own runtime, its desktop profile
+#   cli      an existing dsh command (DSH_BIN, else dsh on PATH; DSH_HOME, DSH_PROFILE)
+#   kit      DSH __DSH_VERSION__ installed into runtime/ in this folder (needs Node and pnpm)
+# Everything the kit creates stays in this folder (runtime/, home/, relay-run/, logs/, kit.state);
+# Desktop's profile is changed only by the plugin install and its cordis.patch.yml entry.
 set -euo pipefail
 KIT=$(cd "$(dirname "$0")" && pwd)
-# Desktop: the app (DSH_DESKTOP_APP) and the home it uses (DSH_DESKTOP_HOME). An app opened from
-# Finder or the Dock does not see a DSH_HOME exported in a shell, so it uses ~/.dsh.
-DESKTOP_APP=${DSH_DESKTOP_APP:-/Applications/DeepSeek Harness.app}
-DESKTOP_HOME=${DSH_DESKTOP_HOME:-$HOME/.dsh}
 DSH_VERSION=__DSH_VERSION__
 SCOPE=__SCOPE__
 VERSION=__VERSION__
-PORT=${PORT:-3100}
-RELAY_PORT=${RELAY_PORT:-7400}
-# DSH_BIN: an existing dsh (e.g. DSH_BIN=$(command -v dsh)); otherwise install puts one in runtime/.
-DSH=${DSH_BIN:-$KIT/runtime/node_modules/.bin/dsh}
-export DSH_HOME="${DSH_HOME:-$KIT/home}"
-# The profile install/start use. The plugin needs the web interface, so keep web unless you run a
-# web-based profile of your own.
-DSH_PROFILE=${DSH_PROFILE:-web}
-OWN_HOME=no
-[ "$DSH_HOME" = "$KIT/home" ] || OWN_HOME=yes   # an existing DSH_HOME (e.g. ~/.dsh): keep its workspaces
-PATCH="$KIT/trial.patch.yml"
 PKG="$KIT/packages"
-mkdir -p "$KIT/logs"
+STATE="$KIT/kit.state"
+RELAY_STATE="$KIT/relay-run/relay.state"
+BUNDLE="$KIT/local/$SCOPE-dsh-aio-bundle-$VERSION.tgz"
 
 die() { echo "kit: $*" >&2; exit 1; }
+note() { echo "kit: note: $*" >&2; }
 
-lan_ips() {
-  if command -v ip >/dev/null 2>&1; then ip -4 -o addr show scope global | awk '{print $2": "$4}' | sed 's#/.*##'
-  elif command -v ifconfig >/dev/null 2>&1; then ifconfig | awk '/^[a-z]/{i=$1} /inet /&&$2!="127.0.0.1"{print i" "$2}'
-  fi
+case "$(uname -s)" in
+  Darwin | Linux) ;;
+  MINGW* | MSYS* | CYGWIN* | Windows*)
+    die "Windows is not supported by this trial kit (macOS and Linux only). On Windows, use WSL 2 (Linux) or another machine." ;;
+  *) die "$(uname -s) is not supported by this trial kit (macOS and Linux only)" ;;
+esac
+OS=$(uname -s)
+mkdir -p "$KIT/logs"
+
+# --- arguments ---------------------------------------------------------------------------------
+ARGS=()
+OPT_ENV=${KIT_ENV:-} OPT_PORT='' OPT_UI_PORT='' OPT_HOST='' OPT_NAME='' OPT_IP='' NO_START=no BACKGROUND=no
+CMD=${1:-help}
+[ $# -gt 0 ] && shift
+while [ $# -gt 0 ]; do
+  case $1 in
+    --env | --port | --ui-port | --host | --name | --ip)
+      [ $# -ge 2 ] || die "$1 needs a value"
+      case $1 in
+        --env) OPT_ENV=$2 ;; --port) OPT_PORT=$2 ;; --ui-port) OPT_UI_PORT=$2 ;;
+        --host) OPT_HOST=$2 ;; --name) OPT_NAME=$2 ;; --ip) OPT_IP=$2 ;;
+      esac
+      shift 2 ;;
+    --env=* | --port=* | --ui-port=* | --host=* | --name=* | --ip=*)
+      v=${1#*=}
+      case $1 in
+        --env=*) OPT_ENV=$v ;; --port=*) OPT_PORT=$v ;; --ui-port=*) OPT_UI_PORT=$v ;;
+        --host=*) OPT_HOST=$v ;; --name=*) OPT_NAME=$v ;; --ip=*) OPT_IP=$v ;;
+      esac
+      shift ;;
+    --no-start) NO_START=yes; shift ;;
+    --background) BACKGROUND=yes; shift ;;
+    -h | --help) CMD=help; shift ;;
+    --*) die "unknown option $1 (./kit.sh help)" ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+arg() { # <index>: the nth positional argument, or empty
+  local i=$1
+  [ "${#ARGS[@]}" -gt "$i" ] && echo "${ARGS[$i]}" || true
+}
+case $OPT_ENV in '' | desktop | cli | kit) ;; *) die "--env must be desktop, cli or kit" ;; esac
+for p in "$OPT_PORT" "$OPT_UI_PORT"; do
+  case $p in '') ;; *[!0-9]*) die "port '$p' is not a number" ;; esac
+done
+
+# --- saved settings ----------------------------------------------------------------------------
+# kit.state: where DSH runs and what this machine does; written by server/slaver/install.
+S_ENV='' S_MODE='' S_NAME='' S_IP='' S_RELAY_PORT='' S_UI_PORT='' S_DSH_BIN='' S_DSH_HOME='' S_DSH_PROFILE=''
+S_DESKTOP_APP='' S_DESKTOP_HOME=''
+# shellcheck source=/dev/null
+[ -f "$STATE" ] && . "$STATE"
+R_HOST='' R_PORT=''
+# shellcheck source=/dev/null
+[ -f "$RELAY_STATE" ] && . "$RELAY_STATE"
+
+save_state() {
+  local DSH_BIN=''
+  [ "${ENV:-}" != cli ] || DSH_BIN=$DSH
+  {
+    echo "# written by ./kit.sh; ./kit.sh config changes it"
+    for k in ENV MODE NAME IP RELAY_PORT UI_PORT DSH_BIN DSH_HOME DSH_PROFILE DESKTOP_APP DESKTOP_HOME; do
+      eval "printf 'S_%s=%q\n' $k \"\${$k:-}\""
+    done
+  } > "$STATE"
 }
 
-doctor() {
+UI_PORT=${OPT_UI_PORT:-${PORT:-${S_UI_PORT:-3100}}}
+RELAY_PORT=${OPT_PORT:-${RELAY_PORT:-${S_RELAY_PORT:-7400}}}
+
+# --- versions ------------------------------------------------------------------------------------
+# The plugin accepts DSH >=0.2.1-rc.5 <0.3.0.
+version_ok() {
+  local v=${1#v} core pre ma mi pa n
+  core=${v%%-*}; pre=${v#"$core"}; pre=${pre#-}
+  IFS=. read -r ma mi pa <<EOF
+$core
+EOF
+  [ "$ma" = 0 ] && [ "$mi" = 2 ] || return 1
+  case $pa in '' | *[!0-9]*) return 1 ;; esac
+  [ "$pa" -gt 1 ] && return 0
+  [ "$pa" -eq 1 ] || return 1
+  [ -z "$pre" ] && return 0
+  case $pre in rc.*) n=${pre#rc.}; case $n in '' | *[!0-9]*) return 1 ;; esac; [ "$n" -ge 5 ] ;; *) return 1 ;; esac
+}
+
+# --- Desktop (macOS) -----------------------------------------------------------------------------
+# The app (DSH_DESKTOP_APP) and the home it uses (DSH_DESKTOP_HOME). An app opened from Finder or the
+# Dock does not see a DSH_HOME exported in a shell, so it uses ~/.dsh.
+find_desktop_app() {
+  local a
+  for a in "${DSH_DESKTOP_APP:-}" "$S_DESKTOP_APP" "/Applications/DeepSeek Harness.app" "$HOME/Applications/DeepSeek Harness.app"; do
+    [ -n "$a" ] && [ -x "$a/Contents/MacOS/DeepSeek Harness" ] && { echo "$a"; return 0; }
+  done
+  return 1
+}
+DESKTOP_APP=''
+[ "$OS" = Darwin ] && DESKTOP_APP=$(find_desktop_app || true)
+DESKTOP_HOME=${DSH_DESKTOP_HOME:-${S_DESKTOP_HOME:-$HOME/.dsh}}
+DESKTOP_HOME=$(cd "$DESKTOP_HOME" 2>/dev/null && pwd || echo "$DESKTOP_HOME")
+desktop_exe() { echo "$DESKTOP_APP/Contents/MacOS/DeepSeek Harness"; }
+desktop_cli() { echo "$DESKTOP_APP/Contents/Resources/runtime/cli/bin/dsh"; }
+desktop_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DESKTOP_APP/Contents/Info.plist" 2>/dev/null || echo '?'; }
+desktop_profile() { echo "$DESKTOP_HOME/profiles/desktop"; }
+
+desktop_running() {
+  # Desktop runs a Host process, the app's executable on …/dsh-desktop-host/lib/index.js with the
+  # profile directory among its arguments. Only an instance on this home counts (another one, on another
+  # home, does not touch this profile).
+  local exe line
+  exe=$(desktop_exe)
+  while IFS= read -r line; do
+    case $line in
+      *"$exe --expose-internals "*dsh-desktop-host/lib/index.js*" $(desktop_profile) "*) return 0 ;;
+    esac
+  done <<EOF
+$(ps -axww -o command= 2>/dev/null)
+EOF
+  return 1
+}
+
+desktop_check() { # [quiet]: the app exists, is quit, and its profile is initialized
+  [ -n "$DESKTOP_APP" ] || die "DeepSeek Harness Desktop not found (set DSH_DESKTOP_APP=/path/to/DeepSeek Harness.app, or use --env cli|kit)"
+  [ -x "$(desktop_cli)" ] || die "'$DESKTOP_APP' has no runtime/cli/bin/dsh; is it DeepSeek Harness Desktop?"
+  [ -n "${1:-}" ] || echo "› Desktop $(desktop_version) at $DESKTOP_APP; home $DESKTOP_HOME"
+  if desktop_running; then
+    die "DeepSeek Harness Desktop is running. Quit it completely (Cmd+Q; closing the window only hides it), then run this again."
+  fi
+  [ -f "$(desktop_profile)/package.json" ] \
+    || die "Desktop's profile is not initialized in $(desktop_profile). Open DeepSeek Harness once, quit it with Cmd+Q, then run this again. (If Desktop uses another home, set DSH_DESKTOP_HOME.)"
+}
+
+# --- environment ---------------------------------------------------------------------------------
+KIT_DSH="$KIT/runtime/node_modules/.bin/dsh"
+# An existing dsh: DSH_BIN, else the one recorded, else dsh on PATH unless it is Desktop's own.
+path_dsh() {
+  local d real
+  d=$(command -v dsh 2>/dev/null) || return 1
+  real=$(cd "$(dirname "$d")" && pwd -P)/$(basename "$d")
+  [ -L "$d" ] && real=$(readlink "$d")
+  case $real in *.app/Contents/*) return 1 ;; esac
+  echo "$d"
+}
+
+ENV_WHY=''
+detect_env() {
+  if [ -n "$OPT_ENV" ]; then ENV=$OPT_ENV; ENV_WHY='chosen with --env / KIT_ENV'; return; fi
+  if [ -n "$S_ENV" ]; then ENV=$S_ENV; ENV_WHY="recorded in kit.state by an earlier install"; return; fi
+  if [ -n "${DSH_BIN:-}" ]; then ENV=cli; ENV_WHY='DSH_BIN is set'; return; fi
+  if [ -x "$KIT_DSH" ]; then ENV=kit; ENV_WHY='DSH is already installed in runtime/'; return; fi
+  if [ -n "$DESKTOP_APP" ]; then
+    if version_ok "$(desktop_version)"; then ENV=desktop; ENV_WHY="found DeepSeek Harness Desktop $(desktop_version)"; return; fi
+    note "Desktop $(desktop_version) is outside >=0.2.1-rc.5 <0.3.0; not using it"
+  fi
+  local d v
+  if d=$(path_dsh); then
+    v=$("$d" --version 2>/dev/null | tr -d 'v ' || true)
+    if version_ok "$v"; then ENV=cli; ENV_WHY="found dsh $v at $d"; return; fi
+    note "dsh at $d is version '${v:-?}', outside >=0.2.1-rc.5 <0.3.0; not using it"
+  fi
+  ENV=kit; ENV_WHY="no DSH found; the kit installs DSH $DSH_VERSION into runtime/"
+}
+
+# Fill DSH, DSH_HOME, DSH_PROFILE for the cli and kit environments.
+resolve_cli() {
+  case $ENV in
+    cli)
+      DSH=${DSH_BIN:-${S_DSH_BIN:-}}
+      [ -n "$DSH" ] || DSH=$(path_dsh || true)
+      [ -n "$DSH" ] || die "no dsh found for --env cli; set DSH_BIN=/path/to/dsh" ;;
+    kit) DSH=$KIT_DSH ;;
+    *) return 0 ;;
+  esac
+  DSH_HOME=${DSH_HOME:-${S_DSH_HOME:-$KIT/home}}
+  DSH_PROFILE=${DSH_PROFILE:-${S_DSH_PROFILE:-web}}
+  export DSH_HOME
+}
+
+# A Node runtime for the kit's own small scripts: the system node, else Desktop's runtime.
+NODE_CMD=()
+pick_node() { # [desktop-first]
+  if [ "${1:-}" = desktop-first ] && [ -n "$DESKTOP_APP" ]; then NODE_CMD=(env ELECTRON_RUN_AS_NODE=1 "$(desktop_exe)"); return 0; fi
+  if command -v node >/dev/null 2>&1; then NODE_CMD=(node); return 0; fi
+  if [ -n "$DESKTOP_APP" ]; then NODE_CMD=(env ELECTRON_RUN_AS_NODE=1 "$(desktop_exe)"); return 0; fi
+  return 1
+}
+run_node() { "${NODE_CMD[@]}" "$@"; }
+node_label() { [ "${NODE_CMD[0]}" = node ] && echo "node $(node -v)" || echo "Desktop's runtime (node $(run_node -p process.versions.node))"; }
+
+need_node_pnpm() {
   command -v node >/dev/null || die "Node.js not found; install Node 24 LTS (DSH needs ^22.19 or >=24)"
   node -e 'const [a,b]=process.versions.node.split(".").map(Number); if(!(a>=24||(a===22&&b>=19))){console.error("kit: Node "+process.versions.node+" is too old; DSH needs ^22.19 or >=24");process.exit(1)}'
   command -v pnpm >/dev/null || die "pnpm not found; DSH installs plugins with pnpm: corepack enable && corepack prepare pnpm@11.28.5 --activate (or npm i -g pnpm@11)"
-  echo "node $(node -v)  pnpm $(pnpm -v)  $(uname -sm)"
-  echo "LAN addresses of this machine:"; lan_ips | sed 's/^/  /'
 }
 
-# Unpack the bundle into local/stage and point its @SCOPE dependencies at the tarballs in packages/,
-# by absolute file: path. "$@" runs a CommonJS file with Node semantics (node, or Desktop's Electron).
-local_bundle() {
-  local stage="$KIT/local/stage" bundle="$PKG/$SCOPE-dsh-aio-bundle-$VERSION.tgz"
+lan_ips() {
+  if command -v ip >/dev/null 2>&1; then ip -4 -o addr show scope global | awk '{print $4}' | sed 's#/.*##'
+  elif command -v ifconfig >/dev/null 2>&1; then ifconfig | awk '/inet /&&$2!="127.0.0.1"{print $2}' | sed 's/^addr://'
+  elif command -v hostname >/dev/null 2>&1; then hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true
+  fi
+}
+
+http_ok() { # <url>: 0 when it answers 200
+  if command -v curl >/dev/null 2>&1; then curl -fsS -m 3 -o /dev/null "$1" 2>/dev/null
+  elif pick_node; then run_node -e 'fetch(process.argv[1],{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))' "$1"
+  else return 1
+  fi
+}
+
+http_up() { # <url>: 0 when anything answers (DSH answers 401 without its token)
+  if command -v curl >/dev/null 2>&1; then [ "$(curl -s -m 3 -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" != 000 ]
+  elif pick_node; then run_node -e 'fetch(process.argv[1],{signal:AbortSignal.timeout(3000)}).then(()=>process.exit(0),()=>process.exit(1))' "$1"
+  else return 1
+  fi
+}
+
+relay_url() { echo "ws://$1:$2/aio-relay/v1"; }
+health_url() { echo "http://$1:$2/aio-relay/v1/health"; }
+
+# --- the plugin ----------------------------------------------------------------------------------
+profile_dir() { [ "$ENV" = desktop ] && desktop_profile || echo "$DSH_HOME/profiles/$DSH_PROFILE"; }
+plugin_installed() { [ -f "$(profile_dir)/package.json" ] && grep -q "\"@$SCOPE/dsh-aio-bundle\"" "$(profile_dir)/package.json"; }
+# Installed from this folder, this version: nothing to do.
+plugin_current() { plugin_installed && grep -q "file:$BUNDLE\"" "$(profile_dir)/package.json" && [ -f "$BUNDLE" ]; }
+
+# The bundle names its three packages by version (as published). Nothing is on npm yet, so point them
+# at the tarballs in packages/ by absolute file: path (this machine's path), and repack with tar.
+make_bundle() {
+  local stage="$KIT/local/stage" src="$PKG/$SCOPE-dsh-aio-bundle-$VERSION.tgz"
+  [ -f "$src" ] || die "missing $src"
   rm -rf "$KIT/local" && mkdir -p "$stage"
-  tar xzf "$bundle" -C "$stage"
-  cat > "$KIT/local/rewrite.cjs" <<'JS'
+  tar xzf "$src" -C "$stage"
+  run_node - "$stage/package/package.json" "$PKG" "$SCOPE" "$VERSION" <<'JS'
 const fs = require('node:fs'), path = require('node:path')
 const [file, dir, scope, version] = process.argv.slice(2)
 const pkg = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -69,86 +280,345 @@ for (const name of Object.keys(pkg.dependencies ?? {})) {
 }
 fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n')
 JS
-  "$@" "$KIT/local/rewrite.cjs" "$stage/package/package.json" "$PKG" "$SCOPE" "$VERSION"
+  (cd "$stage" && COPYFILE_DISABLE=1 tar czf "$BUNDLE" package)
+  rm -rf "$stage"
 }
 
-install() {
-  doctor
-  if [ -n "${DSH_BIN:-}" ]; then
-    [ -x "$DSH" ] || die "DSH_BIN=$DSH is not an executable dsh"
-    echo "› using the existing dsh $DSH ($("$DSH" --version 2>&1))"
-  elif [ ! -x "$DSH" ]; then
-    echo "› installing @deepseek-ai/dsh@$DSH_VERSION into $KIT/runtime"
-    # pnpm, with the install scripts of DSH's native dependencies allowed (terminal, FFI, subprocess helper).
-    mkdir -p "$KIT/runtime"
-    echo '{ "name": "aio-trial-runtime", "private": true }' > "$KIT/runtime/package.json"
-    printf '%s\n' 'packages: []' 'allowBuilds:' "  '@deepseek-ai/dsh-subprocess-local': true" '  koffi: true' '  node-pty: true' '  protobufjs: true' \
-      > "$KIT/runtime/pnpm-workspace.yaml"
-    (cd "$KIT/runtime" && pnpm add -w "@deepseek-ai/dsh@$DSH_VERSION")
+install_dsh() { # kit environment: DSH into runtime/
+  [ -x "$KIT_DSH" ] && return 0
+  echo "› installing @deepseek-ai/dsh@$DSH_VERSION into $KIT/runtime"
+  # pnpm, with the install scripts of DSH's native dependencies allowed (terminal, FFI, subprocess helper).
+  mkdir -p "$KIT/runtime"
+  echo '{ "name": "aio-trial-runtime", "private": true }' > "$KIT/runtime/package.json"
+  printf '%s\n' 'packages: []' 'allowBuilds:' "  '@deepseek-ai/dsh-subprocess-local': true" '  koffi: true' '  node-pty: true' '  protobufjs: true' \
+    > "$KIT/runtime/pnpm-workspace.yaml"
+  (cd "$KIT/runtime" && pnpm add -w "@deepseek-ai/dsh@$DSH_VERSION")
+}
+
+install_plugin() {
+  case $ENV in
+    desktop)
+      desktop_check
+      pick_node desktop-first ;;
+    cli | kit)
+      need_node_pnpm
+      pick_node
+      if [ "$ENV" = kit ]; then install_dsh; fi
+      [ -x "$DSH" ] || die "dsh '$DSH' is not executable"
+      local v
+      v=$("$DSH" --version 2>/dev/null | tr -d 'v ' || true)
+      echo "› dsh $v at $DSH; home $DSH_HOME, profile $DSH_PROFILE"
+      version_ok "$v" || note "dsh $v is outside what the plugin accepts (>=0.2.1-rc.5 <0.3.0); it may refuse to load"
+      [ "$DSH_PROFILE" = web ] || note "profile '$DSH_PROFILE': the plugin's page and \"open here\" need a web profile" ;;
+  esac
+  if plugin_current; then echo "› the plugin $VERSION is already installed in $(profile_dir)"; return 0; fi
+  make_bundle
+  echo "› installing the plugin into $(profile_dir)"
+  if [ "$ENV" = desktop ]; then
+    DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop add "$BUNDLE"
+  else
+    mkdir -p "$DSH_HOME"
+    "$DSH" plugin --profile "$DSH_PROFILE" add "$BUNDLE"
   fi
-  [ "$("$DSH" --version 2>/dev/null | tr -d 'v ')" = "$DSH_VERSION" ] || echo "kit: note: dsh --version is $("$DSH" --version 2>&1); the kit was tried with $DSH_VERSION (the plugin accepts >=0.2.1-rc.5 <0.3.0)"
-  # The bundle names its three packages by version (as published). Nothing is on npm yet, so point
-  # them at the tarballs in this folder, on this machine's path, and install that bundle.
-  local_bundle node
-  (cd "$KIT/local" && npm pack ./stage/package --silent >/dev/null)
-  rm -rf "$KIT/local/stage"
-  echo "› installing the plugin into $DSH_HOME (profile $DSH_PROFILE)"
-  "$DSH" plugin --profile "$DSH_PROFILE" add "$KIT/local/$SCOPE-dsh-aio-bundle-$VERSION.tgz"
-  echo "done. Next: ./kit.sh start <name> [<relay-ip>]"
 }
 
-start() {
-  local name=${1:-} relay_ip=${2:-} enabled=false
-  [ -n "$name" ] || die "usage: ./kit.sh start <name> [<relay-ip>]"
-  [ -x "$DSH" ] || die "run ./kit.sh install first (or set DSH_BIN to an existing dsh)"
-  mkdir -p "$DSH_HOME"
-  [ -n "$relay_ip" ] && enabled=true
-  {
-    # The kit's own home gets its workspace folder inside the kit; an existing home keeps its own.
-    [ "$OWN_HOME" = yes ] || printf '%s\n' '- id: workspace-controller' '  config:' "    documentsDirectory: '$DSH_HOME/documents'"
-    cat <<EOF
+# --- settings ------------------------------------------------------------------------------------
+# relayServer: server runs the built-in relay on its LAN IP; slaver leaves it off and uses the relay
+# at <relay-ip> as its external relay (address and access key are entered on the page: the key comes
+# from the relay).
+write_settings() {
+  local enabled=false host=127.0.0.1
+  [ "$MODE" = server ] && { enabled=true; host=$IP; }
+  if [ "$ENV" = desktop ]; then
+    desktop_patch set "$NAME" "$enabled" "$host"
+    echo "› Desktop settings in $(desktop_profile)/cordis.patch.yml (- id: aio)"
+  else
+    {
+      # The kit's own home gets its workspace folder inside the kit; an existing home keeps its own.
+      [ "$DSH_HOME" != "$KIT/home" ] || printf '%s\n' '- id: workspace-controller' '  config:' "    documentsDirectory: '$DSH_HOME/documents'"
+      cat <<EOF
 - id: aio
   config:
-    machineName: '$name'
+    machineName: '$NAME'
     allowInsecureTransport: true
     relayServer:
       enabled: $enabled
-      host: '${relay_ip:-127.0.0.1}'
+      host: '$host'
       port: $RELAY_PORT
       tlsCertFile: ''
       tlsKeyFile: ''
       publicUrl: ''
 EOF
-  } > "$PATCH"
-  [ -n "${DEEPSEEK_API_KEY:-}" ] || echo "kit: note: DEEPSEEK_API_KEY is not set; set the model key in DSH's settings, or the agent cannot answer"
-  local log="$KIT/logs/dsh-$name.log"
-  echo "› DSH '$name' (profile $DSH_PROFILE, home $DSH_HOME) on http://127.0.0.1:$PORT (log: $log)${relay_ip:+; relay ws://$relay_ip:$RELAY_PORT/aio-relay/v1}"
-  echo "  open the URL with token= printed below; Ctrl-C stops"
-  "$DSH" "$DSH_PROFILE" --patch "$PATCH" --host 127.0.0.1 --port "$PORT" --no-open 2>&1 | tee -a "$log"
-}
-
-relay() {
-  local ip=${1:-}
-  [ -n "$ip" ] || die "usage: ./kit.sh relay <ip of this machine that the others can reach>"
-  local run="$KIT/relay-run" tgz="$PKG/$SCOPE-dsh-aio-relay-$VERSION.tgz"
-  if [ ! -x "$run/node_modules/.bin/dsh-aio-relay" ]; then
-    npm install --prefix "$run" --no-audit --no-fund "$tgz"
+    } > "$KIT/trial.patch.yml"
+    echo "› settings in $KIT/trial.patch.yml (used by ./kit.sh start)"
   fi
-  [ -f "$KIT/relay.key" ] || node -e 'const f=process.argv[1];require("node:fs").writeFileSync(f,"aiorelay_"+require("node:crypto").randomBytes(32).toString("base64url")+"\n",{mode:0o600})' "$KIT/relay.key"
-  echo "› relay address: ws://$ip:$RELAY_PORT/aio-relay/v1"
-  echo "› access key:    $(cat "$KIT/relay.key")"
-  echo "  (log: $KIT/logs/relay.log; Ctrl-C stops)"
-  "$run/node_modules/.bin/dsh-aio-relay" --host "$ip" --port "$RELAY_PORT" --key-file "$KIT/relay.key" --allow-insecure 2>&1 | tee -a "$KIT/logs/relay.log"
 }
 
-collect() {
-  local out
+# Desktop has no --patch and no settings form for this plugin, so the trial settings go into the
+# profile's own patch layer, cordis.patch.yml (an earlier aio entry is replaced; the rest of the file,
+# which Desktop also writes, is kept). The first change keeps a copy in desktop-backup/.
+desktop_patch() { # set <name> <enabled> <host> | remove
+  local file
+  file="$(desktop_profile)/cordis.patch.yml"
+  [ -f "$KIT/desktop-backup/cordis.patch.yml" ] || [ ! -f "$file" ] || { mkdir -p "$KIT/desktop-backup" && cp "$file" "$KIT/desktop-backup/cordis.patch.yml"; }
+  ELECTRON_RUN_AS_NODE=1 "$(desktop_exe)" - "$file" "$1" "${2:-}" "${3:-false}" "${4:-127.0.0.1}" "$RELAY_PORT" <<'JS'
+const fs = require('node:fs')
+const [file, mode, name, enabled, host, port] = process.argv.slice(2)
+const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : []
+const kept = []
+let skip = false
+for (const line of lines) {
+  if (/^\S/.test(line)) skip = /^-\s+id:\s*['"]?aio['"]?\s*$/.test(line) || line.startsWith('# aio-trial-kit')
+  if (!skip) kept.push(line)
+}
+while (kept.length > 0 && kept.at(-1).trim() === '') kept.pop()
+if (mode === 'set') {
+  kept.push('# aio-trial-kit: All-in-one trial settings (./kit.sh config changes them, ./kit.sh uninstall removes them)',
+    '- id: aio', '  config:', `    machineName: ${JSON.stringify(name)}`, '    allowInsecureTransport: true', '    relayServer:',
+    `      enabled: ${enabled}`, `      host: ${JSON.stringify(host)}`, `      port: ${Number(port)}`,
+    "      tlsCertFile: ''", "      tlsKeyFile: ''", "      publicUrl: ''")
+}
+fs.writeFileSync(file, kept.join('\n') + '\n')
+JS
+}
+
+check_ip() { # <mode> <ip>
+  case $2 in
+    127.* | localhost | ::1) note "$2 is this machine's loopback address: other machines cannot reach it (fine only when everything runs on this one machine)" ;;
+    *) if [ "$1" = server ] && ! lan_ips | grep -qx "$2"; then note "$2 is not one of this machine's addresses ($(lan_ips | tr '\n' ' '))"; fi ;;
+  esac
+}
+
+next_steps() {
+  local url
+  [ -n "$IP" ] || { echo "  On the 多机合一 page → 外部中继: the relay's address and access key → 使用这个中继."; return 0; }
+  if [ "$MODE" = server ]; then
+    url=$(relay_url "$IP" "$RELAY_PORT")
+    echo "  On the 多机合一 page: \"内置中继：正在监听 $url\"; 显示访问密钥 gives the key the other machines need."
+  else
+    url=$(relay_url "$IP" "$RELAY_PORT")
+    echo "  On the 多机合一 page → 外部中继: address $url, and the relay's access key → 使用这个中继."
+    http_ok "$(health_url "$IP" "$RELAY_PORT")" || note "the relay at $IP:$RELAY_PORT does not answer yet (start it first; check the IP and the firewall)"
+  fi
+}
+
+# server|slaver <name> <ip>: install where needed, write the settings, start.
+setup() {
+  MODE=$1 NAME=$2 IP=$3
+  [ -n "$NAME" ] && { [ -n "$IP" ] || [ "${ALIAS:-}" = yes ]; } || die "usage: ./kit.sh $MODE <name> <$([ "$MODE" = server ] && echo lan-ip || echo relay-ip)> [--port N]"
+  detect_env
+  [ -z "$S_ENV" ] || [ "$S_ENV" = "$ENV" ] || note "this folder was set up for '$S_ENV' before; that install stays until './kit.sh uninstall --env $S_ENV'"
+  resolve_cli
+  echo "› $MODE '$NAME' on $ENV ($ENV_WHY)"
+  [ -z "$IP" ] || check_ip "$MODE" "$IP"
+  install_plugin
+  write_settings
+  save_state
+  [ -z "$IP" ] || echo "› $MODE '$NAME': relay $(relay_url "$IP" "$RELAY_PORT")$([ "$MODE" = server ] && echo ' (built-in, on this machine)' || echo ' (elsewhere)')"
+  if [ "$ENV" = desktop ]; then
+    echo "done. Keep this folder: Desktop installs the plugin's packages from it by path."
+    echo "  Open DeepSeek Harness → 多机合一 (TRIAL.md)."
+    next_steps
+  elif [ "$NO_START" = yes ]; then
+    echo "done. Start DSH with ./kit.sh start"; next_steps
+  else
+    next_steps; start_dsh
+  fi
+}
+
+load_saved() { # commands that work on an earlier setup
+  [ -n "$S_ENV" ] || die "nothing is set up in this folder yet: ./kit.sh server <name> <lan-ip> or ./kit.sh slaver <name> <relay-ip>"
+  [ -z "$OPT_ENV" ] || [ "$OPT_ENV" = "$S_ENV" ] || die "this folder is set up for '$S_ENV', not '$OPT_ENV'"
+  detect_env
+  resolve_cli
+  MODE=$S_MODE NAME=$S_NAME IP=$S_IP
+}
+
+start_dsh() {
+  [ "$ENV" != desktop ] || { echo "Desktop: open DeepSeek Harness (it reads the settings at start)."; return 0; }
+  [ -x "$DSH" ] || die "dsh '$DSH' not found; run ./kit.sh server|slaver first"
+  [ -f "$KIT/trial.patch.yml" ] || write_settings
+  [ -n "${DEEPSEEK_API_KEY:-}" ] || note "DEEPSEEK_API_KEY is not set; set the model key in DSH's settings, or the agent cannot answer"
+  local log="$KIT/logs/dsh-$NAME.log"
+  echo "› DSH '$NAME' ($MODE; profile $DSH_PROFILE, home $DSH_HOME) on http://127.0.0.1:$UI_PORT (log: $log)"
+  echo "  open the URL with token= printed below; Ctrl-C stops"
+  "$DSH" "$DSH_PROFILE" --patch "$KIT/trial.patch.yml" --host 127.0.0.1 --port "$UI_PORT" --no-open 2>&1 | tee -a "$log"
+}
+
+config_cmd() {
+  load_saved
+  [ "$S_MODE" = server ] || [ "$S_MODE" = slaver ] || die "config changes a server or slaver; this folder has mode '$S_MODE'"
+  NAME=${OPT_NAME:-$(arg 0)}; NAME=${NAME:-$S_NAME}
+  IP=${OPT_IP:-$(arg 1)}; IP=${IP:-$S_IP}
+  [ "$ENV" != desktop ] || desktop_check quiet
+  check_ip "$MODE" "$IP"
+  write_settings
+  save_state
+  echo "› $MODE '$NAME', relay $(relay_url "$IP" "$RELAY_PORT"). Restart DSH to use it ($([ "$ENV" = desktop ] && echo 'open DeepSeek Harness' || echo 'Ctrl-C, then ./kit.sh start'))."
+}
+
+# --- relay ---------------------------------------------------------------------------------------
+# The standalone relay and its one dependency (ws) are tarballs in packages/; unpacking them is the
+# whole install, so it needs no npm and no network. Desktop's runtime runs it when the app is there.
+relay_cmd() {
+  local host=${OPT_HOST:-$(arg 0)} run="$KIT/relay-run" key="$KIT/relay.key" ws
+  host=${host:-0.0.0.0}
+  case $OPT_ENV in desktop) [ -n "$DESKTOP_APP" ] || die "Desktop not found"; pick_node desktop-first ;; cli | kit) pick_node || true; [ "${NODE_CMD[0]:-}" = node ] || die "node not found" ;; *) pick_node desktop-first || die "no Node runtime: install Node (>=20) or DeepSeek Harness Desktop" ;; esac
+  run_node -e 'process.exit(Number(process.versions.node.split(".")[0])>=20?0:1)' || die "the relay needs Node >= 20 ($(node_label))"
+  if [ ! -f "$run/node_modules/@$SCOPE/dsh-aio-relay/bin.js" ] || [ "$(cat "$run/version" 2>/dev/null)" != "$VERSION" ]; then
+    ws=$(ls "$PKG"/ws-*.tgz 2>/dev/null | head -1)
+    [ -n "$ws" ] || die "missing packages/ws-*.tgz"
+    rm -rf "$run/node_modules" && mkdir -p "$run/node_modules/@$SCOPE/dsh-aio-relay" "$run/node_modules/ws"
+    tar xzf "$PKG/$SCOPE-dsh-aio-relay-$VERSION.tgz" -C "$run/node_modules/@$SCOPE/dsh-aio-relay" --strip-components 1
+    tar xzf "$ws" -C "$run/node_modules/ws" --strip-components 1
+    echo "$VERSION" > "$run/version"
+  fi
+  [ -f "$key" ] || run_node -e 'const f=process.argv[1];require("node:fs").writeFileSync(f,"aiorelay_"+require("node:crypto").randomBytes(32).toString("base64url")+"\n",{mode:0o600})' "$key"
+  printf 'R_HOST=%q\nR_PORT=%q\n' "$host" "$RELAY_PORT" > "$RELAY_STATE"
+  echo "› standalone relay on $host:$RELAY_PORT with $(node_label)"
+  if [ "$host" = 0.0.0.0 ]; then
+    echo "› relay address (use the one the other machines can reach):"
+    lan_ips | while read -r ip; do echo "    $(relay_url "$ip" "$RELAY_PORT")"; done
+  else
+    echo "› relay address: $(relay_url "$host" "$RELAY_PORT")"
+    check_ip relay "$host"
+  fi
+  echo "› access key:    $(cat "$key")"
+  local log="$KIT/logs/relay.log"
+  local cmd=("${NODE_CMD[@]}" "$run/node_modules/@$SCOPE/dsh-aio-relay/bin.js" --host "$host" --port "$RELAY_PORT" --key-file "$key" --allow-insecure)
+  if [ "$BACKGROUND" = yes ]; then
+    relay_stop quiet
+    nohup "${cmd[@]}" < /dev/null >> "$log" 2>&1 &
+    echo $! > "$run/relay.pid"
+    sleep 1
+    kill -0 "$(cat "$run/relay.pid")" 2>/dev/null || { tail -5 "$log" >&2; die "the relay did not start (log: $log)"; }
+    echo "  running in the background (pid $(cat "$run/relay.pid"), log $log); ./kit.sh stop stops it"
+  else
+    echo "  (log: $log; Ctrl-C stops)"
+    "${cmd[@]}" 2>&1 | tee -a "$log"
+  fi
+}
+
+relay_stop() {
+  local pidf="$KIT/relay-run/relay.pid"
+  if [ -f "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
+    kill "$(cat "$pidf")"; [ -n "${1:-}" ] || echo "› stopped the relay (pid $(cat "$pidf"))"
+  elif [ -z "${1:-}" ]; then echo "no background relay is running"
+  fi
+  rm -f "$pidf"
+}
+
+# --- status, doctor, uninstall, collect ----------------------------------------------------------
+describe_env() {
+  case $ENV in
+    desktop) echo "desktop: DeepSeek Harness Desktop $(desktop_version) at $DESKTOP_APP; home $DESKTOP_HOME (profile desktop)" ;;
+    cli) echo "cli: dsh at $DSH; home $DSH_HOME (profile $DSH_PROFILE)" ;;
+    kit) echo "kit: dsh $DSH_VERSION in $KIT/runtime ($([ -x "$KIT_DSH" ] && echo installed || echo 'not installed yet')); home $DSH_HOME (profile $DSH_PROFILE)" ;;
+  esac
+}
+
+saved_relay() {
+  if [ -z "$S_IP" ]; then echo "set on the page"; else echo "$(relay_url "$S_IP" "$S_RELAY_PORT")$([ "$S_MODE" = server ] && echo ' built-in, on this machine')"; fi
+}
+
+relay_status() {
+  [ -n "$R_PORT" ] || { echo "standalone relay: not set up here"; return 0; }
+  local h=$R_HOST state
+  [ "$h" = 0.0.0.0 ] && h=127.0.0.1
+  http_ok "$(health_url "$h" "$R_PORT")" && state=running || state='not running'
+  echo "standalone relay: on $R_HOST:$R_PORT, $state$([ -f "$KIT/relay-run/relay.pid" ] && echo " (background pid $(cat "$KIT/relay-run/relay.pid"))")"
+}
+
+status_cmd() {
+  detect_env; resolve_cli
+  echo "environment: $(describe_env)"
+  echo "  ($ENV_WHY)"
+  if [ -n "$S_MODE" ]; then
+    MODE=$S_MODE NAME=$S_NAME IP=$S_IP
+    echo "mode: $S_MODE '$S_NAME', relay $(saved_relay)"
+    echo "plugin: $(plugin_installed && echo "installed in $(profile_dir)" || echo "not installed in $(profile_dir)")"
+    if [ "$ENV" = desktop ]; then
+      echo "DSH: Desktop is $(desktop_running && echo running || echo 'not running')"
+    else
+      echo "DSH: $(http_up "http://127.0.0.1:$S_UI_PORT/" && echo "running on http://127.0.0.1:$S_UI_PORT" || echo "not answering on 127.0.0.1:$S_UI_PORT")"
+    fi
+    [ -z "$S_IP" ] || echo "relay $S_IP:$S_RELAY_PORT: $(http_ok "$(health_url "$S_IP" "$S_RELAY_PORT")" && echo reachable || echo 'not reachable')"
+  else
+    echo "mode: no server/slaver set up here"
+  fi
+  relay_status
+}
+
+doctor_cmd() {
+  echo "system: $(uname -sm)"
+  detect_env; resolve_cli
+  echo "environment: $(describe_env)"
+  echo "  ($ENV_WHY; override with --env desktop|cli|kit)"
+  local modes=''
+  [ -n "$S_MODE" ] && modes="$S_MODE '$S_NAME' (relay $(saved_relay))"
+  [ -n "$R_PORT" ] && modes="${modes:+$modes + }standalone relay on $R_HOST:$R_PORT"
+  echo "mode: ${modes:-not set up yet (relay | server <name> <lan-ip> | slaver <name> <relay-ip>)}"
+  local ok=yes
+  case $ENV in
+    desktop)
+      [ -n "$DESKTOP_APP" ] || { echo "  ✗ Desktop not found"; ok=no; }
+      if [ -n "$DESKTOP_APP" ]; then
+        version_ok "$(desktop_version)" || { echo "  ✗ Desktop $(desktop_version) is outside >=0.2.1-rc.5 <0.3.0"; ok=no; }
+        [ -f "$(desktop_profile)/package.json" ] || { echo "  ✗ Desktop's profile is not initialized (open the app once, Cmd+Q)"; ok=no; }
+        desktop_running && echo "  • Desktop is running (quit it before server/slaver/config/uninstall)"
+      fi ;;
+    cli | kit)
+      if command -v node >/dev/null; then echo "  ✓ node $(node -v)"; else echo "  ✗ node not found (Node 24 LTS)"; ok=no; fi
+      if command -v pnpm >/dev/null; then echo "  ✓ pnpm $(pnpm -v)"; else echo "  ✗ pnpm not found (corepack enable && corepack prepare pnpm@11.28.5 --activate)"; ok=no; fi
+      if [ "$ENV" = cli ]; then
+        if [ -x "$DSH" ]; then echo "  ✓ dsh $("$DSH" --version 2>&1)"; else echo "  ✗ dsh '$DSH' not executable"; ok=no; fi
+      fi ;;
+  esac
+  if pick_node desktop-first; then echo "  ✓ relay runtime: $(node_label)"; else echo "  ✗ no Node runtime for the relay"; fi
+  echo "LAN addresses of this machine:"; lan_ips | sed 's/^/  /'
+  [ "$ok" = yes ] && echo "ready." || echo "fix the ✗ items above."
+}
+
+uninstall_cmd() {
+  relay_stop quiet
+  rm -rf "$KIT/relay-run"
+  [ -z "$R_PORT" ] || echo "› removed the standalone relay (relay.key stays; delete it for a new key)"
+  if [ -z "$S_ENV" ] && [ -z "$OPT_ENV" ]; then echo "done."; return 0; fi
+  detect_env; resolve_cli
+  if [ "$ENV" = desktop ]; then
+    desktop_check
+    desktop_patch remove
+    echo "› removed the aio entry from $(desktop_profile)/cordis.patch.yml"
+  else
+    rm -f "$KIT/trial.patch.yml"
+  fi
+  if plugin_installed; then
+    echo "› removing the plugin from $(profile_dir)"
+    if [ "$ENV" = desktop ]; then DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop remove "@$SCOPE/dsh-aio-bundle"
+    else "$DSH" plugin --profile "$DSH_PROFILE" remove "@$SCOPE/dsh-aio-bundle"; fi
+  fi
+  [ "$S_ENV" != "$ENV" ] || rm -f "$STATE"
+  local home=$DESKTOP_HOME
+  [ "$ENV" = desktop ] || home=$DSH_HOME
+  echo "done. Pairings and the relay key stay in $home (storages/aio.json, credentials)."
+  [ "$ENV" != kit ] || echo "  DSH itself is in $KIT/runtime; delete this folder to remove everything."
+  [ "$ENV" != desktop ] || echo "  Reopen DeepSeek Harness."
+}
+
+collect_cmd() {
+  detect_env; resolve_cli
+  local out list="$KIT/logs/files.txt"
   out="$KIT/aio-report-$(hostname -s 2>/dev/null || hostname)-$(date +%Y%m%d-%H%M%S).tar.gz"
-  local list="$KIT/logs/files.txt"
+  pick_node desktop-first || die "collect needs a Node runtime (to scan for secrets)"
   {
-    echo "== $(uname -a)"; echo "node $(node -v 2>&1)  pnpm $(pnpm -v 2>&1)  dsh $("$DSH" --version 2>&1 || true)"
-    echo "== DSH_HOME $DSH_HOME, profile $DSH_PROFILE"
-    [ -f "$PATCH" ] && { echo "== trial.patch.yml"; cat "$PATCH"; }
+    echo "== $(uname -a)"
+    echo "node $(node -v 2>&1 || true)  pnpm $(pnpm -v 2>&1 || true)"
+    echo "== environment: $(describe_env)"; echo "   ($ENV_WHY)"
+    [ "$ENV" = desktop ] || echo "dsh $("$DSH" --version 2>&1 || true)"
+    [ -f "$STATE" ] && { echo "== kit.state"; cat "$STATE"; }
+    [ -f "$RELAY_STATE" ] && { echo "== relay.state"; cat "$RELAY_STATE"; }
+    [ -f "$KIT/trial.patch.yml" ] && { echo "== trial.patch.yml"; cat "$KIT/trial.patch.yml"; }
+    [ "$ENV" = desktop ] && [ -f "$(desktop_profile)/cordis.patch.yml" ] && { echo "== Desktop cordis.patch.yml"; cat "$(desktop_profile)/cordis.patch.yml"; }
     echo "== LAN"; lan_ips
   } > "$KIT/logs/env.txt" 2>&1
   # An existing home or Desktop: copy only the plugin's install logs and its storage, never sessions.
@@ -160,11 +630,14 @@ collect() {
     [ -f "$1/storages/aio.json" ] && cp "$1/storages/aio.json" "$KIT/logs/$3/"
     return 0
   }
-  if [ "$OWN_HOME" = yes ]; then copy_home "$DSH_HOME" "$DSH_PROFILE" home; else rm -rf "$KIT/logs/home"; fi
-  if [ "$(uname -s)" = Darwin ] && [ -f "$DESKTOP_HOME/profiles/desktop/package.json" ]; then copy_home "$DESKTOP_HOME" desktop desktop; fi
+  rm -rf "$KIT/logs/home" "$KIT/logs/desktop"
+  case $ENV in
+    desktop) copy_home "$DESKTOP_HOME" desktop desktop ;;
+    *) [ "$DSH_HOME" = "$KIT/home" ] || copy_home "$DSH_HOME" "$DSH_PROFILE" home ;;
+  esac
   (cd "$KIT" && {
     find logs -type f ! -name files.txt ! -name 'secret-scan.txt'
-    if [ "$OWN_HOME" = no ]; then
+    if [ "$ENV" != desktop ] && [ "$DSH_HOME" = "$KIT/home" ]; then
       [ -d "home/profiles/$DSH_PROFILE/.plugin-manager/logs" ] && find "home/profiles/$DSH_PROFILE/.plugin-manager/logs" -type f
       [ -d home/storages ] && find home/storages -maxdepth 1 -name 'aio.json'
       [ -d home/sessions ] && find home/sessions -type f
@@ -172,7 +645,7 @@ collect() {
     true
   } > "$list")
   # No secrets: .credentials.yaml and relay.key are never included. Check that nothing else carries one.
-  (cd "$KIT" && node - "$list" <<'JS'
+  (cd "$KIT" && run_node - "$list" <<'JS'
 const fs = require('node:fs'), zlib = require('node:zlib')
 const found = []
 for (const file of fs.readFileSync(process.argv[2], 'utf8').split('\n').filter(Boolean)) {
@@ -185,121 +658,32 @@ for (const file of fs.readFileSync(process.argv[2], 'utf8').split('\n').filter(B
 console.log(found.length === 0 ? 'secret scan: no pairing token or relay key in logs, sessions, or storage' : `secret scan: FOUND\n  ${found.join('\n  ')}`)
 JS
   ) | tee "$KIT/logs/secret-scan.txt"
-  echo "$KIT/logs/secret-scan.txt" | sed "s#^$KIT/##" >> "$list"
+  echo "logs/secret-scan.txt" >> "$list"
   (cd "$KIT" && tar czf "$out" -T "$list")
   echo "send back: $out"
 }
 
-# --- DeepSeek Harness Desktop (macOS) --------------------------------------------------------
-# Desktop owns $DESKTOP_HOME/profiles/desktop; only the CLI inside the app may change its plugins,
-# and only while the app is not running. Nothing here needs a system node, npm or pnpm: JavaScript
-# runs on the app's Electron in Node mode, the tarball is repacked with the system tar.
-desktop_exe() { echo "$DESKTOP_APP/Contents/MacOS/DeepSeek Harness"; }
-desktop_cli() { echo "$DESKTOP_APP/Contents/Resources/runtime/cli/bin/dsh"; }
-
-desktop_running() {
-  # The app process and its Host child run the app's executable; the app's own CLI does too
-  # (…/dsh-desktop-host/lib/cli.js) and does not count.
-  local pattern
-  pattern="^$(desktop_exe | sed 's/[][\.*^$()+?{}|]/\\&/g')( |$)"
-  pgrep -lf "$pattern" 2>/dev/null | grep -v 'dsh-desktop-host/lib/cli\.js' | grep -q .
-}
-
-desktop_check() {
-  [ "$(uname -s)" = Darwin ] || die "install-desktop is for macOS; on Linux use ./kit.sh install"
-  [ -x "$(desktop_exe)" ] && [ -x "$(desktop_cli)" ] \
-    || die "DeepSeek Harness Desktop not found at '$DESKTOP_APP' (set DSH_DESKTOP_APP=/path/to/DeepSeek Harness.app)"
-  local version
-  version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DESKTOP_APP/Contents/Info.plist" 2>/dev/null || echo '?')
-  echo "› Desktop $version at $DESKTOP_APP; home $DESKTOP_HOME"
-  if desktop_running; then
-    die "DeepSeek Harness Desktop is running. Quit it completely (Cmd+Q; closing the window only hides it), then run this again."
-  fi
-  [ -f "$DESKTOP_HOME/profiles/desktop/package.json" ] \
-    || die "Desktop's profile is not initialized in $DESKTOP_HOME/profiles/desktop. Open DeepSeek Harness once, quit it with Cmd+Q, then run this again. (If Desktop uses another home, set DSH_DESKTOP_HOME.)"
-}
-
-# Desktop has no --patch and no settings form for this plugin, so the trial settings go into the
-# profile's own patch layer, $DESKTOP_HOME/profiles/desktop/cordis.patch.yml (an earlier aio entry
-# is replaced; the rest of the file, which Desktop also writes, is kept).
-desktop_patch() { # set <name> <relay-ip> | remove
-  local file="$DESKTOP_HOME/profiles/desktop/cordis.patch.yml"
-  # The first time, keep a copy of the file as it was (in this folder, not in Desktop's profile).
-  [ -f "$KIT/desktop-backup/cordis.patch.yml" ] || { mkdir -p "$KIT/desktop-backup" && cp "$file" "$KIT/desktop-backup/cordis.patch.yml"; }
-  local enabled=false
-  [ -n "${3:-}" ] && enabled=true
-  ELECTRON_RUN_AS_NODE=1 "$(desktop_exe)" - "$file" "$1" "${2:-}" "$enabled" "${3:-127.0.0.1}" "$RELAY_PORT" <<'JS'
-const fs = require('node:fs')
-const [file, mode, name, enabled, host, port] = process.argv.slice(2)
-const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : []
-const kept = []
-let skip = false
-for (const line of lines) {
-  if (/^\S/.test(line)) skip = /^-\s+id:\s*['"]?aio['"]?\s*$/.test(line) || line.startsWith('# aio-trial-kit')
-  if (!skip) kept.push(line)
-}
-while (kept.length > 0 && kept.at(-1).trim() === '') kept.pop()
-if (mode === 'set') {
-  kept.push('# aio-trial-kit: All-in-one trial settings (./kit.sh desktop-config changes them, uninstall-desktop removes them)',
-    '- id: aio', '  config:', `    machineName: ${JSON.stringify(name)}`, '    allowInsecureTransport: true', '    relayServer:',
-    `      enabled: ${enabled}`, `      host: ${JSON.stringify(host)}`, `      port: ${Number(port)}`,
-    "      tlsCertFile: ''", "      tlsKeyFile: ''", "      publicUrl: ''")
-}
-fs.writeFileSync(file, kept.join('\n') + '\n')
-JS
-}
-
-desktop_has_plugin() {
-  grep -q "\"@$SCOPE/dsh-aio-bundle\"" "$DESKTOP_HOME/profiles/desktop/package.json"
-}
-
-desktop_config() {
-  [ -n "${1:-}" ] || die "usage: ./kit.sh desktop-config <name> [<relay-ip>]"
-  desktop_check
-  desktop_has_plugin || die "the plugin is not installed in Desktop; run ./kit.sh install-desktop <name> [<relay-ip>]"
-  desktop_settings "$@"
-}
-
-desktop_settings() {
-  local name=$1 relay_ip=${2:-}
-  desktop_patch set "$name" "$relay_ip"
-  echo "› Desktop settings: machineName '$name', allowInsecureTransport true, relay $([ -n "$relay_ip" ] && echo "on ws://$relay_ip:$RELAY_PORT/aio-relay/v1" || echo off)"
-  echo "  (in $DESKTOP_HOME/profiles/desktop/cordis.patch.yml)"
-}
-
-install_desktop() {
-  local name=${1:-} relay_ip=${2:-}
-  [ -n "$name" ] || die "usage: ./kit.sh install-desktop <name> [<relay-ip>]"
-  desktop_check
-  local out="$KIT/local/$SCOPE-dsh-aio-bundle-$VERSION.tgz"
-  local_bundle env ELECTRON_RUN_AS_NODE=1 "$(desktop_exe)"
-  (cd "$KIT/local/stage" && COPYFILE_DISABLE=1 tar czf "$out" package)
-  rm -rf "$KIT/local/stage"
-  echo "› installing the plugin into Desktop (profile desktop)"
-  DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop add "$out"
-  desktop_settings "$name" "$relay_ip"
-  echo "done. Keep this folder: Desktop's profile installs the plugin's packages from it by path."
-  echo "Open DeepSeek Harness → 多机合一 (see TRIAL.md)."
-}
-
-uninstall_desktop() {
-  desktop_check
-  desktop_patch remove
-  if desktop_has_plugin; then
-    echo "› removing the plugin from Desktop (profile desktop)"
-    DSH_HOME="$DESKTOP_HOME" "$(desktop_cli)" plugin --profile desktop remove "@$SCOPE/dsh-aio-bundle"
-  fi
-  echo "done. Pairings and the relay key stay in $DESKTOP_HOME (storages/aio.json, credentials); reopen Desktop."
-}
-
-case ${1:-} in
-  doctor) doctor ;;
-  install) install ;;
-  install-desktop) shift; install_desktop "$@" ;;
-  desktop-config) shift; desktop_config "$@" ;;
-  uninstall-desktop) uninstall_desktop ;;
-  start) shift; start "$@" ;;
-  relay) shift; relay "$@" ;;
-  collect) collect ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+# --- commands ------------------------------------------------------------------------------------
+case $CMD in
+  relay) relay_cmd ;;
+  server | slaver) setup "$CMD" "${OPT_NAME:-$(arg 0)}" "${OPT_IP:-$(arg 1)}" ;;
+  start)
+    if [ -n "$(arg 0)" ]; then # old form: start <name> [<relay-ip>]
+      ALIAS=yes
+      if [ -n "$(arg 1)" ]; then setup server "$(arg 0)" "$(arg 1)"; else setup slaver "$(arg 0)" "$([ "$S_MODE" = slaver ] && echo "$S_IP")"; fi
+    else load_saved; start_dsh; fi ;;
+  status) status_cmd ;;
+  config) config_cmd ;;
+  stop) relay_stop ;;
+  uninstall) uninstall_cmd ;;
+  doctor) doctor_cmd ;;
+  collect) collect_cmd ;;
+  # Old names, kept as aliases.
+  install) detect_env; resolve_cli; install_plugin; MODE=${S_MODE:-} NAME=${S_NAME:-} IP=${S_IP:-}; save_state; echo "done. Next: ./kit.sh server|slaver ..." ;;
+  install-desktop | desktop-config)
+    OPT_ENV=desktop NO_START=yes ALIAS=yes
+    [ -n "$(arg 0)" ] || die "usage: ./kit.sh $CMD <name> [<relay-ip>]"
+    if [ -n "$(arg 1)" ]; then setup server "$(arg 0)" "$(arg 1)"; else setup slaver "$(arg 0)" "$([ "$S_MODE" = slaver ] && echo "$S_IP")"; fi ;;
+  uninstall-desktop) OPT_ENV=desktop; uninstall_cmd ;;
+  help | *) sed -n '2,25p' "$0"; [ "$CMD" = help ] || exit 2 ;;
 esac

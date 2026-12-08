@@ -39,3 +39,18 @@
   - 但桌面版会在 `~/Documents/deepseek-harness/default-workspace` 建默认工作区（不看 `DSH_HOME`），试跑后要 rmdir；下次先在 profile 的补丁层设 `workspace-controller.documentsDirectory`。
   - 链接到 pnpm 生成的 `.bin/dsh` shim 不可靠（shim 按 `$0` 找路径），所以用 `DSH_BIN` 而不是让用户建符号链接。
 - 本机验证（`.dshw/run/aio-desktop/`，只用 PATH=/usr/bin:/bin）：未初始化/运行中/找不到 app 都拒绝；安装后桌面版里插件“运行中”；B=桌面版（系统分配端口）经独立中继、以及桌面版自己按补丁运行中继（:7412、machineName 生效）两种方式，A（web dsh）配对、“在这里打开”显示 B 的界面；卸载后补丁项删除、桌面版正常启动、侧栏没有多机合一。已有命令行路径：`DSH_BIN` + 自己的 `DSH_HOME` 安装并启动成功。
+
+- 试跑包按 owner 要求改成三种模式 × 三种环境：`kit.sh relay [--port N]`（只运行独立中继）、`server <名字> <局域网IP>`（DSH + 插件 + 内置中继）、`slaver <名字> <中继IP>`（DSH + 插件，连别处的中继）；环境自动选（桌面版 / 已有 dsh / 全新安装到 `runtime/`），`--env` 覆盖，选过的记在 `kit.state`，之后 `start`/`status`/`config`/`uninstall`/`doctor`/`collect` 不用再设环境变量。旧命令保留为别名。Windows 直接拒绝。
+- 踩坑：
+  - 独立中继只依赖 ws：打包时把 `ws-<ver>.tgz` 一起放进 `packages/`（进 SHA256SUMS），relay 模式只解 tar，不用 npm、不联网；有桌面版就用它的 Electron（`ELECTRON_RUN_AS_NODE=1`）跑，ESM 的 `bin.js` 没问题。
+  - 桌面版“运行中”的判断原来匹配任何实例，owner 自己的桌面版开着时，隔离 home 的安装也被拒绝。改为只看 Host 进程（`…/dsh-desktop-host/lib/index.js`）参数里有没有本 home 的 `profiles/desktop`。`DSH_DESKTOP_HOME` 要先规范成绝对路径（不带 `..`），不然对不上。
+  - DSH 根路径不带 token 返回 401：`status` 判断 DSH 在不在运行时，有响应就算。
+  - 隔离桌面版不建 `~/Documents/...`：第一次打开前先建 `profiles/desktop/cordis.patch.yml`，写 `workspace-controller.documentsDirectory`，桌面版初始化时保留它。`DEEPSEEK_BASE_URL` 环境变量对桌面版的 Host 有效，可以接 mock LLM。
+  - 桌面版的 app CLI 不能初始化 desktop profile（要求先打开一次 app）。
+- 验证（`.dshw/run/kit-modes/`，`scripts/kit-pair.mjs`：B 连中继、配对、A“在这里打开”B、A 的 agent 用 `aio_write_file` 写 B 的文件；都在 127.0.0.1，因为本机防火墙开着，监听 0.0.0.0 会弹窗）：
+  - relay：桌面版运行时、系统 node（macOS）；Linux 容器（node:24-bookworm-slim）里 0.0.0.0、`hostname -I` 取 IP、没有 curl 时用 node 检查。
+  - 命令行 server（`DSH_BIN`）+ 全新安装 slaver；slaver 用 `config` 换到独立中继（桌面版运行时跑的）。
+  - 桌面版 server + 桌面版 slaver（两个隔离实例）；桌面版 server + 命令行 slaver；命令行 server + 桌面版 slaver（`config` 改桌面版补丁）。
+  - Linux 容器：全新安装 slaver + 独立中继，Mac 上的命令行 A 配对并写文件。
+  - uninstall（三种环境和 relay）、旧别名、`--background`/`stop`、`collect` 的 secret 扫描、模拟 MINGW 的 Windows 拒绝。
+  - 没测：真的两台机器（局域网 IP、防火墙弹窗）；Linux 上的 server 模式（和 macOS 命令行同一段代码）；x64。
