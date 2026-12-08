@@ -207,8 +207,8 @@ async function pair() {
   const relayKey = ssh('cat "$K/relay.key"').trim()
   // The local machine is a slaver: it is reachable through the standalone relay.
   let page = await aioPage('local')
-  // Saving the relay again reconnects, so only when it is not already this relay ("通过外部中继 <url>") and online.
-  const usesRelay = (await page.getByText(`通过外部中继 ${relayUrl}`).count()) > 0
+  // Saving the relay again reconnects, so only when it is not already this relay ("通过外部中继 <host>:<port>") and online.
+  const usesRelay = (await page.getByText(`通过外部中继 ${remoteIp}:${RELAY_PORT}`).count()) > 0
   if (!usesRelay || !/已连接/.test(await homeStatus('local'))) {
     await page.getByLabel('中继地址（wss://…）').fill(relayUrl)
     await page.getByLabel('中继访问密钥').fill(relayKey)
