@@ -35,8 +35,11 @@ relay 模式只需要一个 Node 运行时：中继和 ws 都是包里的 tarbal
 # 把 aio-trial-kit-0.1.0.tar.gz 拷到每台机器（scp、U 盘都行），解压
 mkdir -p ~/aio-trial && tar xzf aio-trial-kit-0.1.0.tar.gz -C ~/aio-trial && cd ~/aio-trial/trial-kit
 (cd packages && shasum -a 256 -c ../SHA256SUMS)    # Linux 上用 sha256sum -c
-./kit.sh doctor                                    # 打印环境、模式、缺什么，以及本机局域网 IP（记下来）
+./kit.sh doctor                                    # 打印环境、模式、缺什么，以及本机的 IP 和每个 IP 的用途（记下来）
 ```
+
+- `doctor` 列出的每个 IP 都标了网卡和用途：局域网/云上 VPC（`10.*`、`172.16–31.*`、`192.168.*`），**Tailscale**（`100.64.0.0/10`，同一个 tailnet 里的机器能连），Docker/虚拟机网桥（`docker0`、`br-*`、`bridge*`，别的机器连不到），代理软件的 TUN（`198.18.*`，连不到）。中继 IP 选另一台机器能连到的那个。
+- **两台机器不在同一个局域网**（比如一台在云上）：两边都装 Tailscale，用 Tailscale IP（`100.x.y.z`）当中继 IP。`tailscale status` 里对方显示 `relay "..."`（走 DERP 转发，不是直连）时带宽可能只有几百 KB/s，“在这里打开”加载对方界面要一两分钟，属正常。云主机的安全组不用开 7400（Tailscale 流量不经过它）。
 
 - 用命令行或全新安装时：**Node 24 LTS**（DSH 要求 `^22.19 || >=24`），**pnpm 11** 在 PATH 上（`corepack enable && corepack prepare pnpm@11.28.5 --activate`，或 `npm i -g pnpm@11`）。全新安装要能访问 npm 源（DSH 0.2.1-rc.5 本身和 ws、zod 等公开依赖从 npm 下载）。DSH 的原生依赖（node-pty、koffi）有 macOS/Linux 的 x64 与 arm64 预编译包，不需要编译器。
 - 用桌面版时：先打开一次 DeepSeek Harness（初始化它的 profile），然后 **Cmd+Q** 完全退出（关窗口只是隐藏）。`server`、`slaver`、`config`、`uninstall` 在桌面版运行时会拒绝。
@@ -97,7 +100,7 @@ B → “外部中继”：地址 `ws://<R的IP>:7400/aio-relay/v1`，密钥是 
 | 11 | A：“请机器 B 的 agent 在 default-workspace 里列出文件并报告” | `aio_ask_agent` 返回 B 的 agent 的回答；B 的会话列表里有这个任务 |
 | 12 | B → “已配对的机器”里 A 那一行 → **吊销** | 列表变空 |
 | 13 | A → **刷新** | B 显示“配对被拒绝”；在 B 上的操作都失败 |
-| 14 | 每台都执行 `./kit.sh collect` | 输出 `secret scan: no pairing token or relay key ...` |
+| 14 | 每台都执行 `./kit.sh collect` | 输出 `secret scan: no DSH web token, pairing code, pairing token or relay key in the report`（下面列出替换掉的 token） |
 
 第 7 项文件的位置：kit 自己的 home（默认）是 `~/aio-trial/trial-kit/home/documents/deepseek-harness/default-workspace/notes/from-a.md`；桌面版或自己的 `DSH_HOME` 在原来的工作区目录（桌面版默认 `~/Documents/deepseek-harness/default-workspace/`）。
 
@@ -125,12 +128,22 @@ B → “外部中继”：地址 `ws://<R的IP>:7400/aio-relay/v1`，密钥是 
 
 ## 6. 出问题时发回什么
 
-- 每台都执行 `./kit.sh collect`，把生成的 `trial-kit/aio-report-<主机>-<时间>.tar.gz` 发回。里面有：DSH/中继的终端日志（`logs/`）、环境和 `kit.state`、试跑设置、插件安装日志、`storages/aio.json`（只有 token 的 SHA-256）、kit 自己 home 里的会话日志（桌面版或自己的 home 不带会话）、secret 扫描结果。不包含 `.credentials.yaml` 和 `relay.key`。
+- 每台都执行 `./kit.sh collect`，把生成的 `trial-kit/aio-report-<主机>-<时间>.tar.gz` 发回。里面有：DSH/中继的终端日志（`logs/`）、环境和 `kit.state`、试跑设置、插件安装日志、`storages/aio.json`（只有 token 的 SHA-256）、kit 自己 home 里的会话日志（桌面版或自己的 home 不带会话）、secret 扫描结果。不包含 `.credentials.yaml` 和 `relay.key`。DSH 打印的界面地址里的 `?token=…`、配对码、配对 token 和中继密钥在打包的副本里都换成 `<redacted>`（本机的日志原样保留）。
+- 中继日志（`logs/relay.log`）里每次断开都写了原因：`no answer to pings for N s`（中继认为对方已经不在了）或 `closed by the client (code …)`（对方自己断的）。
 - 另外写明：哪个场景、第几项、各台的模式和 IP、`./kit.sh doctor` 的输出、页面上的报错原文（截图）。
 - 对照：
   - “the relay refused its access key” → 密钥不对，重新复制。
   - “ECONNREFUSED” / “ETIMEDOUT” → IP 或防火墙的问题。在 B 上执行 `curl http://<中继IP>:7400/aio-relay/v1/health`，应返回 `ok`；`./kit.sh status` 也会检查中继能不能连上。
   - “another connection already uses this machine's address” → 请发回日志（这个问题已经修过，不该再出现）。
+  - 中继日志里同一台机器每隔约 60 秒 `disconnected` 又 `connected`（通常是慢链路上“在这里打开”加载对方界面时）→ 旧版中继的问题，已修复：换用新的试跑包，**中继那台和两边的 DSH 都要重新安装**（见下面“换新版试跑包”）。
   - 安装失败 → 把终端输出和 `home/profiles/web/.plugin-manager/logs/`（桌面版：`~/.dsh/profiles/desktop/.plugin-manager/logs/`）一起发回。
 
 试跑结束：两边吊销/移除配对，停掉 DSH 和中继，`./kit.sh uninstall`，删除 `~/aio-trial`。
+
+## 换新版试跑包
+
+新包的插件版本号没变（0.1.0），解压到旧文件夹里会被当成“已经装好”而跳过安装，所以每台机器都用**新文件夹**：
+
+1. 停掉 DSH（Ctrl-C；桌面版 Cmd+Q）和中继（前台的 Ctrl-C；`--background` 的 `./kit.sh stop`）。
+2. 在旧文件夹里 `./kit.sh uninstall`（旧包没有这个命令就跳过），然后把旧文件夹改名留作备份（`mv ~/aio-trial ~/aio-trial.old`）。
+3. 按 **0. 准备** 解压新包，用 `./kit.sh relay|server|slaver ...` 重新安装。中继的访问密钥会变（新文件夹里新生成 `relay.key`）；想沿用旧密钥就先把旧文件夹的 `trial-kit/relay.key` 拷过来。配对记录在 DSH 的 home 里：kit 自己的 home 在旧文件夹里，所以要重新配对。

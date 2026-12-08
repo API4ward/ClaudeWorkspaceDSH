@@ -24,8 +24,15 @@ export * from './net.ts'
 const HIGH_WATER_BYTES = 8 * 1024 * 1024
 /** Queue size at which paused senders resume. */
 const LOW_WATER_BYTES = 1024 * 1024
-/** Interval of liveness pings; a client that misses one is dropped. */
+/** Default interval of liveness checks. */
 const PING_INTERVAL_MS = 30_000
+/**
+ * Checks in a row a client may stay silent before it is dropped. A ping waits behind the data
+ * already queued towards that client, so on a slow link (a Tailscale DERP relay, a mobile hotspot)
+ * the answer to one ping can take longer than an interval; only a client that neither answers,
+ * sends, nor takes data for this many intervals is gone.
+ */
+const MISSED_CHECKS = 2
 
 /** One relay event worth logging; never contains a key or a payload. */
 export type RelayLog = (level: 'info' | 'warn', message: string) => void
@@ -46,6 +53,8 @@ export interface RelayServerOptions {
   readonly allowWildcard: boolean
   /** Event sink; silent when omitted. */
   readonly log?: RelayLog
+  /** Interval of liveness checks in milliseconds (default 30 s); tests shorten it. */
+  readonly pingIntervalMs?: number
 }
 
 /** Counters of a running relay. */
@@ -77,8 +86,10 @@ export class RelayServer {
   private readonly server: http.Server | https.Server
   private readonly sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES + 256 })
   private readonly clients = new Map<string, WebSocket>()
-  /** Whether each client answered the last ping. */
-  private readonly alive = new WeakMap<WebSocket, boolean>()
+  /** Liveness of each client since the last check. */
+  private readonly liveness = new WeakMap<WebSocket, Liveness>()
+  /** Senders paused until a slow receiver drains; their pongs wait unread, so they are not checked. */
+  private readonly held = new WeakSet<WebSocket>()
   private readonly limiter = new FailureLimiter(10, 60_000)
   private readonly log: RelayLog
   private pinger: NodeJS.Timeout | undefined
@@ -131,7 +142,7 @@ export class RelayServer {
         resolve()
       })
     })
-    this.pinger = setInterval(() => { this.ping() }, PING_INTERVAL_MS)
+    this.pinger = setInterval(() => { this.ping() }, this.options.pingIntervalMs ?? PING_INTERVAL_MS)
     this.pinger.unref()
     const url = this.url
     this.log('info', `relay listening on ${url}`)
@@ -193,25 +204,29 @@ export class RelayServer {
       refuse(socket, 409, 'Conflict')
       return
     }
-    this.sockets.handleUpgrade(request, socket, head, (client) => { this.accept(address, client, source) })
+    this.sockets.handleUpgrade(request, socket, head, (client) => { this.accept(address, client, source, socket) })
   }
 
-  private accept(address: string, client: WebSocket, source: string): void {
+  private accept(address: string, client: WebSocket, source: string, stream: Duplex): void {
     if (this.clients.has(address)) {
       client.close(4009, 'address in use')
       return
     }
     this.clients.set(address, client)
-    this.alive.set(client, true)
-    client.on('pong', () => { this.alive.set(client, true) })
+    const liveness: Liveness = { stream, heard: true, missed: 0, sent: 0, drained: 0, unwritten: undefined, since: Date.now(), dropped: undefined }
+    this.liveness.set(client, liveness)
+    client.on('pong', () => { liveness.heard = true })
     this.log('info', `relay: ${address} connected${isLoopbackHost(source) ? ' (local)' : ''}; ${this.clients.size} online`)
     client.on('message', (data: Buffer, isBinary: boolean) => {
+      liveness.heard = true
       if (!isBinary) return
       this.forward(address, client, Buffer.isBuffer(data) ? data : Buffer.from(data))
     })
-    client.on('close', () => {
+    client.on('close', (code: number) => {
       if (this.clients.get(address) === client) this.clients.delete(address)
-      this.log('info', `relay: ${address} disconnected; ${this.clients.size} online`)
+      const seconds = Math.round((Date.now() - liveness.since) / 1000)
+      const why = liveness.dropped ?? `closed by the client (code ${code})`
+      this.log('info', `relay: ${address} disconnected after ${seconds} s, ${why}; ${this.clients.size} online`)
     })
     client.on('error', () => { client.terminate() })
   }
@@ -221,35 +236,107 @@ export class RelayServer {
     if (frame?.type !== FrameType.data) return
     const target = this.clients.get(frame.address)
     if (target === undefined || target.readyState !== target.OPEN) {
-      sender.send(encodeFrame(FrameType.gone, frame.address))
+      this.deliver(sender, encodeFrame(FrameType.gone, frame.address))
       return
     }
-    target.send(encodeFrame(FrameType.data, from, frame.payload))
+    this.deliver(target, encodeFrame(FrameType.data, from, frame.payload))
     this.frames += 1
     this.bytes += frame.payload.length
     if (target.bufferedAmount > HIGH_WATER_BYTES) this.hold(sender, target)
   }
 
+  /** Send a frame to a client, counting the bytes queued towards it. */
+  private deliver(client: WebSocket, frame: Buffer): void {
+    const liveness = this.liveness.get(client)
+    if (liveness !== undefined) liveness.sent += frame.length + wsHeaderBytes(frame.length)
+    client.send(frame)
+  }
+
   /** Pause a sender until the receiver it floods has drained. */
   private hold(sender: WebSocket, target: WebSocket): void {
+    if (this.held.has(sender)) return
+    this.held.add(sender)
     sender.pause()
     const check = setInterval(() => {
       if (target.readyState !== target.OPEN || target.bufferedAmount < LOW_WATER_BYTES) {
         clearInterval(check)
+        this.held.delete(sender)
         if (sender.readyState === sender.OPEN) sender.resume()
       }
     }, 20)
     check.unref()
   }
 
+  /**
+   * One liveness check. A client is alive when it answered a ping or sent anything since the last check,
+   * when the data queued towards it moved on (it is taking data, only slowly; the ping waits behind that
+   * data), or while it is paused for a slow receiver. It is dropped after {@link MISSED_CHECKS} checks in a
+   * row without any of these.
+   */
   private ping(): void {
+    const interval = this.options.pingIntervalMs ?? PING_INTERVAL_MS
     for (const client of this.clients.values()) {
-      if (this.alive.get(client) === false) {
+      const liveness = this.liveness.get(client)
+      if (liveness === undefined) continue
+      const queued = client.bufferedAmount
+      // Node completes queued writes in large batches, so on a slow link `bufferedAmount` can stand still
+      // for a while; the bytes the socket has not yet handed to the kernel shrink as the peer acknowledges.
+      const drained = liveness.sent - queued
+      const unwritten = unwrittenBytes(liveness.stream)
+      const moving = drained > liveness.drained
+        || (unwritten !== undefined && liveness.unwritten !== undefined && unwritten < liveness.unwritten)
+      const alive = liveness.heard || moving || this.held.has(client)
+      liveness.missed = alive ? 0 : liveness.missed + 1
+      liveness.drained = Math.max(liveness.drained, drained)
+      liveness.unwritten = unwritten
+      if (liveness.missed >= MISSED_CHECKS) {
+        const silent = Number(((interval * liveness.missed) / 1000).toFixed(1))
+        liveness.dropped = `no answer to pings for ${silent} s${queued > 0 ? ` with ${Math.round(queued / 1024)} KiB still queued to it` : ''}`
         client.terminate()
         continue
       }
-      this.alive.set(client, false)
+      liveness.heard = false
       client.ping()
     }
   }
+}
+
+/** What the relay heard from one client between two liveness checks. */
+interface Liveness {
+  /** The client's network stream. */
+  readonly stream: Duplex
+  /** A pong or a message arrived since the last check. */
+  heard: boolean
+  /** Checks in a row without a sign of life. */
+  missed: number
+  /** Bytes of frames (with their WebSocket headers) handed to the client's socket so far. */
+  sent: number
+  /** Most bytes seen to have left its queue (`sent` minus the queue) at a check; pings are not counted. */
+  drained: number
+  /** Bytes of the current write the socket had not yet handed to the kernel at the last check. */
+  unwritten: number | undefined
+  /** When the client connected (ms since epoch). */
+  readonly since: number
+  /** Why the relay dropped it, once it did. */
+  dropped: string | undefined
+}
+
+/**
+ * Size of the header of an unmasked WebSocket frame, as the relay sends them.
+ * @param payload - payload length in bytes.
+ * @returns header length in bytes.
+ */
+function wsHeaderBytes(payload: number): number {
+  return payload < 126 ? 2 : payload < 65_536 ? 4 : 10
+}
+
+/**
+ * Bytes of the write in progress on a socket that the kernel has not taken yet (libuv's write queue,
+ * which Node also reads for `socket.bufferSize`).
+ * @param stream - the client's network stream.
+ * @returns the byte count, or undefined where the stream does not expose it.
+ */
+function unwrittenBytes(stream: Duplex): number | undefined {
+  const size = (stream as Duplex & { _handle?: { writeQueueSize?: unknown } })._handle?.writeQueueSize
+  return typeof size === 'number' ? size : undefined
 }

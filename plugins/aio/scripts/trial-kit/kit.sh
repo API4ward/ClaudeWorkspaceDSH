@@ -169,7 +169,21 @@ desktop_check() { # [quiet]: the app exists, is quit, and its profile is initial
 }
 
 # --- environment ---------------------------------------------------------------------------------
+# DSH installed into runtime/: pnpm links runtime/node_modules/.bin/dsh. Where that link is missing (seen on
+# a Linux install), runtime/dsh runs the package's own bin with node instead.
 KIT_DSH="$KIT/runtime/node_modules/.bin/dsh"
+find_kit_dsh() {
+  [ -x "$KIT/runtime/node_modules/.bin/dsh" ] && { KIT_DSH="$KIT/runtime/node_modules/.bin/dsh"; return 0; }
+  [ -x "$KIT/runtime/dsh" ] && { KIT_DSH="$KIT/runtime/dsh"; return 0; }
+  local pkg="$KIT/runtime/node_modules/@deepseek-ai/dsh" bin
+  [ -f "$pkg/package.json" ] && command -v node >/dev/null 2>&1 || return 1
+  bin=$(node -e 'const fs=require("node:fs"),path=require("node:path");const dir=fs.realpathSync(process.argv[1]);const b=require(path.join(dir,"package.json")).bin;const rel=typeof b==="string"?b:b&&b.dsh;if(!rel)process.exit(1);console.log(path.join(dir,rel))' "$pkg") || return 1
+  [ -f "$bin" ] || return 1
+  printf '#!/bin/sh\n# written by kit.sh: pnpm did not link node_modules/.bin/dsh\nexec node %q "$@"\n' "$bin" > "$KIT/runtime/dsh"
+  chmod +x "$KIT/runtime/dsh"
+  KIT_DSH="$KIT/runtime/dsh"
+}
+find_kit_dsh || true
 # An existing dsh: DSH_BIN, else the one recorded, else dsh on PATH unless it is Desktop's own.
 path_dsh() {
   local d real
@@ -231,11 +245,33 @@ need_node_pnpm() {
   command -v pnpm >/dev/null || die "pnpm not found; DSH installs plugins with pnpm: corepack enable && corepack prepare pnpm@11.28.5 --activate (or npm i -g pnpm@11)"
 }
 
-lan_ips() {
-  if command -v ip >/dev/null 2>&1; then ip -4 -o addr show scope global | awk '{print $4}' | sed 's#/.*##'
-  elif command -v ifconfig >/dev/null 2>&1; then ifconfig | awk '/inet /&&$2!="127.0.0.1"{print $2}' | sed 's/^addr://'
-  elif command -v hostname >/dev/null 2>&1; then hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true
+# This machine's IPv4 addresses as "<ip> <interface>" (interface "?" when unknown), loopback left out.
+lan_addrs() {
+  if command -v ip >/dev/null 2>&1; then ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4, $2}'
+  elif command -v ifconfig >/dev/null 2>&1; then
+    ifconfig | awk '/^[^ \t]/{i=$1; sub(/:$/, "", i)} /inet /{a=$2; sub(/^addr:/, "", a); if (a != "127.0.0.1") print a, i}'
+  elif command -v hostname >/dev/null 2>&1; then hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' | sed 's/$/ ?/' || true
   fi
+}
+lan_ips() { lan_addrs | awk '{print $1}'; }
+
+# What other machines can do with an address.
+ip_kind() { # <ip> [<interface>]
+  case ${2:-} in
+    docker* | br-* | veth* | bridge* | virbr* | vmnet* | cni* | podman*) echo 'virtual bridge (Docker, VMs): not reachable from other machines'; return ;;
+  esac
+  case $1 in
+    198.1[89].*) echo 'proxy/VPN tunnel (198.18.0.0/15): not reachable from other machines' ;;
+    100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) echo 'Tailscale (100.64.0.0/10): reachable from machines in the same tailnet' ;;
+    169.254.*) echo 'link-local: not usable' ;;
+    10.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 192.168.*) echo 'private network (LAN / cloud VPC)' ;;
+    *) case ${2:-} in tailscale*) echo 'Tailscale' ;; *) echo 'public or other' ;; esac ;;
+  esac
+}
+
+# The address list doctor, relay and collect print.
+list_addrs() { # [prefix]
+  lan_addrs | while read -r ip ifname; do echo "${1:-  }$ip  ($ifname; $(ip_kind "$ip" "$ifname"))"; done
 }
 
 http_ok() { # <url>: 0 when it answers 200
@@ -293,6 +329,7 @@ install_dsh() { # kit environment: DSH into runtime/
   printf '%s\n' 'packages: []' 'allowBuilds:' "  '@deepseek-ai/dsh-subprocess-local': true" '  koffi: true' '  node-pty: true' '  protobufjs: true' \
     > "$KIT/runtime/pnpm-workspace.yaml"
   (cd "$KIT/runtime" && pnpm add -w "@deepseek-ai/dsh@$DSH_VERSION")
+  find_kit_dsh || die "pnpm installed @deepseek-ai/dsh into $KIT/runtime, but there is no dsh to run (no node_modules/.bin/dsh, no package bin)"
 }
 
 install_plugin() {
@@ -385,7 +422,11 @@ JS
 check_ip() { # <mode> <ip>
   case $2 in
     127.* | localhost | ::1) note "$2 is this machine's loopback address: other machines cannot reach it (fine only when everything runs on this one machine)" ;;
-    *) if [ "$1" = server ] && ! lan_ips | grep -qx "$2"; then note "$2 is not one of this machine's addresses ($(lan_ips | tr '\n' ' '))"; fi ;;
+    *) if [ "$1" = server ] && ! lan_ips | grep -qx "$2"; then note "$2 is not one of this machine's addresses ($(lan_ips | tr '\n' ' '))"; fi
+       case $(ip_kind "$2" "$(lan_addrs | awk -v ip="$2" '$1==ip{print $2}')") in
+         virtual* | proxy* | link-local*) note "$2 is a $(ip_kind "$2" "$(lan_addrs | awk -v ip="$2" '$1==ip{print $2}')")" ;;
+         Tailscale*) [ "$1" = server ] || [ "$1" = relay ] || note "$2 is a Tailscale address: this machine must be in the same tailnet (tailscale status)" ;;
+       esac ;;
   esac
 }
 
@@ -478,7 +519,7 @@ relay_cmd() {
   echo "› standalone relay on $host:$RELAY_PORT with $(node_label)"
   if [ "$host" = 0.0.0.0 ]; then
     echo "› relay address (use the one the other machines can reach):"
-    lan_ips | while read -r ip; do echo "    $(relay_url "$ip" "$RELAY_PORT")"; done
+    lan_addrs | while read -r ip ifname; do echo "    $(relay_url "$ip" "$RELAY_PORT")  ($ifname; $(ip_kind "$ip" "$ifname"))"; done
   else
     echo "› relay address: $(relay_url "$host" "$RELAY_PORT")"
     check_ip relay "$host"
@@ -575,7 +616,7 @@ doctor_cmd() {
       fi ;;
   esac
   if pick_node desktop-first; then echo "  ✓ relay runtime: $(node_label)"; else echo "  ✗ no Node runtime for the relay"; fi
-  echo "LAN addresses of this machine:"; lan_ips | sed 's/^/  /'
+  echo "addresses of this machine (give the other machines one they can reach):"; list_addrs
   [ "$ok" = yes ] && echo "ready." || echo "fix the ✗ items above."
 }
 
@@ -614,12 +655,19 @@ collect_cmd() {
     echo "== $(uname -a)"
     echo "node $(node -v 2>&1 || true)  pnpm $(pnpm -v 2>&1 || true)"
     echo "== environment: $(describe_env)"; echo "   ($ENV_WHY)"
-    [ "$ENV" = desktop ] || echo "dsh $("$DSH" --version 2>&1 || true)"
+    if [ "$ENV" != desktop ]; then
+      if [ -x "$DSH" ]; then echo "dsh $("$DSH" --version 2>&1 || true) at $DSH"
+      else
+        echo "dsh: '$DSH' is not executable"
+        [ "$ENV" != kit ] || { echo "runtime/node_modules/.bin:"; ls "$KIT/runtime/node_modules/.bin" 2>&1 | sed 's/^/  /'; }
+      fi
+      echo "dsh started by this kit:"; ps -eo pid=,args= 2>/dev/null | grep -F -- "--patch $KIT/trial.patch.yml" | grep -v -e grep -e tee | sed 's/^/  /' || true
+    fi
     [ -f "$STATE" ] && { echo "== kit.state"; cat "$STATE"; }
     [ -f "$RELAY_STATE" ] && { echo "== relay.state"; cat "$RELAY_STATE"; }
     [ -f "$KIT/trial.patch.yml" ] && { echo "== trial.patch.yml"; cat "$KIT/trial.patch.yml"; }
     [ "$ENV" = desktop ] && [ -f "$(desktop_profile)/cordis.patch.yml" ] && { echo "== Desktop cordis.patch.yml"; cat "$(desktop_profile)/cordis.patch.yml"; }
-    echo "== LAN"; lan_ips
+    echo "== addresses"; list_addrs
   } > "$KIT/logs/env.txt" 2>&1
   # An existing home or Desktop: copy only the plugin's install logs and its storage, never sessions.
   copy_home() { # <home> <profile> <dir under logs/>
@@ -644,22 +692,50 @@ collect_cmd() {
     fi
     true
   } > "$list")
-  # No secrets: .credentials.yaml and relay.key are never included. Check that nothing else carries one.
-  (cd "$KIT" && run_node - "$list" <<'JS'
-const fs = require('node:fs'), zlib = require('node:zlib')
-const found = []
-for (const file of fs.readFileSync(process.argv[2], 'utf8').split('\n').filter(Boolean)) {
+  # No secrets: .credentials.yaml and relay.key are never included. The files are copied into a staging
+  # folder with the DSH web token (the ?token= in the URL DSH prints), pairing codes and tokens, and relay
+  # keys replaced; the archive is made from the copies, and the scan checks what goes into it.
+  local stage="$KIT/.report"
+  rm -rf "$stage" && mkdir -p "$stage"
+  (cd "$KIT" && run_node - "$list" "$stage" <<'JS'
+const fs = require('node:fs'), path = require('node:path'), zlib = require('node:zlib')
+const [list, stage] = process.argv.slice(2)
+const rules = [
+  ['DSH web token', /([?&]token=)[^&#\s"'<>]+/g, '$1<redacted>'],
+  ['pairing code', /\baio1\.[A-Za-z0-9_-]{40,}/g, 'aio1.<redacted>'],
+  ['pairing token', /\baio_[A-Za-z0-9_-]{43}\b/g, 'aio_<redacted>'],
+  ['relay access key', /\baiorelay_[A-Za-z0-9_-]{43}\b/g, 'aiorelay_<redacted>'],
+]
+const redacted = [], found = []
+for (const file of fs.readFileSync(list, 'utf8').split('\n').filter(Boolean)) {
   let data = fs.readFileSync(file)
-  if (file.endsWith('.zstd') && zlib.zstdDecompressSync) { try { data = zlib.zstdDecompressSync(data) } catch {} }
-  const text = data.toString('utf8')
-  if (/\baio_[A-Za-z0-9_-]{43}\b/.test(text)) found.push(`${file}: pairing token`)
-  if (/\baiorelay_[A-Za-z0-9_-]{43}\b/.test(text)) found.push(`${file}: relay access key`)
+  const zstd = file.endsWith('.zstd')
+  let text = data.toString('utf8')
+  if (zstd) { try { text = zlib.zstdDecompressSync(data).toString('utf8') } catch { text = '' } }
+  if (!zstd && !data.includes(0)) {
+    for (const [name, pattern, replacement] of rules) {
+      const hits = text.match(pattern)?.length ?? 0
+      if (hits > 0) { redacted.push(`${file}: ${hits} ${name}${hits > 1 ? 's' : ''}`); text = text.replace(pattern, replacement) }
+    }
+    data = Buffer.from(text, 'utf8')
+  }
+  for (const [name, pattern] of rules) {
+    if (text.replace(/<redacted>/g, '').match(new RegExp(pattern.source))) found.push(`${file}: ${name}`)
+  }
+  fs.mkdirSync(path.dirname(path.join(stage, file)), { recursive: true })
+  fs.writeFileSync(path.join(stage, file), data)
 }
-console.log(found.length === 0 ? 'secret scan: no pairing token or relay key in logs, sessions, or storage' : `secret scan: FOUND\n  ${found.join('\n  ')}`)
+const lines = [found.length === 0
+  ? 'secret scan: no DSH web token, pairing code, pairing token or relay key in the report'
+  : `secret scan: FOUND (these files are in the report as they are)\n  ${found.join('\n  ')}`]
+if (redacted.length > 0) lines.push(`redacted:\n  ${redacted.join('\n  ')}`)
+console.log(lines.join('\n'))
 JS
   ) | tee "$KIT/logs/secret-scan.txt"
+  cp "$KIT/logs/secret-scan.txt" "$stage/logs/secret-scan.txt" 2>/dev/null || { mkdir -p "$stage/logs" && cp "$KIT/logs/secret-scan.txt" "$stage/logs/"; }
   echo "logs/secret-scan.txt" >> "$list"
-  (cd "$KIT" && tar czf "$out" -T "$list")
+  (cd "$stage" && tar czf "$out" -T "$list")
+  rm -rf "$stage"
   echo "send back: $out"
 }
 

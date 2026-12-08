@@ -19,6 +19,10 @@ npx @api4ward/dsh-aio-relay --port 7400 --key-file ./relay.key
 
 The key is read from `AIO_RELAY_KEY` first. Without a key, a new one is generated and printed once. Machines use `wss://<host>[:port]/aio-relay/v1` plus the key (DSH → All-in-one page → *External relay*, or the plugin's own relay settings). `GET /aio-relay/v1/health` answers `ok`.
 
+## Liveness
+
+The relay pings every machine every 30 s. A machine counts as alive while it answers, sends anything, or keeps taking the data queued to it (on a slow link a ping waits behind that data); one that shows none of these for two checks in a row (about 60–90 s) is dropped, and the log says why (`no answer to pings for 60 s` or `closed by the client (code …)`). Machines in turn reconnect when they hear nothing from the relay for 100 s.
+
 ## Deploy on a public server
 
 Keep the relay on loopback and terminate TLS in front of it, for example with Caddy:

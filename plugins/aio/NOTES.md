@@ -54,3 +54,21 @@
   - Linux 容器：全新安装 slaver + 独立中继，Mac 上的命令行 A 配对并写文件。
   - uninstall（三种环境和 relay）、旧别名、`--background`/`stop`、`collect` 的 secret 扫描、模拟 MINGW 的 Windows 拒绝。
   - 没测：真的两台机器（局域网 IP、防火墙弹窗）；Linux 上的 server 模式（和 macOS 命令行同一段代码）；x64。
+
+## 2026-12-08（真机试跑反馈：每 60 秒断一次）
+
+- 现象（owner 的报告：AWS 伦敦 Ubuntu x64 跑独立中继 + slaver，Mac 的命令行 slaver 经 Tailscale 连过去，走 DERP 转发 "qnap"）：Mac 那台在中继日志里每约 60 秒 `disconnected`、3–6 秒后又 `connected`，断开都在中继 30 秒检查的整点上（xx:xx:40.01）。
+- 根因：中继的存活检查是“这一轮 ping 之前没收到上一轮的 pong 就 terminate”。ping 帧排在已经发给这台机器、还没发完的数据后面；慢链路上（DERP 几百 KB/s，A 在“在这里打开”加载 B 的界面，中继队列最多 8 MB）pong 要几十秒才回来，于是每轮都在第二次检查时被踢掉，重连后界面重新加载又被踢。被暂停读取的发送方（`hold()`，等慢的接收方排空）也收不到它的 pong，同样会被踢。空闲时不出现：同一条连接空闲 14 分钟没断，每 30 秒 2 字节 ping / 6 字节 pong。
+- 本机复现：打包的旧中继 + 150 KB/s 的限速 TCP 代理，A 发 12 MB 给 B：B 的第一个 ping 在发出 31.5 秒后才到，中继在 59 秒时把 B 踢掉。
+- 修复（中继）：收到 pong 或任何消息、发给它的数据在往外走（`bufferedAmount` 释放了，或 socket 还没交给内核的字节 `_handle.writeQueueSize` 在减少）、或者它正被暂停等别人排空，都算活着；连续两次检查都没有才断开，日志写明原因和断开时还排着多少数据。只看 `bufferedAmount` 不够：Node 一次 writev 一大批，慢链路上它几秒到几十秒才动一下。ping 本身的字节不算“在走”。
+- 修复（客户端）：100 秒没收到中继的任何东西（ping 每 30 秒一次）就断开重连，状态里写 `nothing heard from the relay for N s`。中继悄悄消失（重启、换网络、睡眠）时以前会一直显示“已连接”。
+- kit：
+  - 报告里的 `dsh --version` 失败是旧包（1b56e6a，`start`/`relay`/`install-desktop` 那版；`DSH_BIN` 只在当次命令有效）：collect 时没设 `DSH_BIN` 就去找 `runtime/node_modules/.bin/dsh`。新包把 dsh 路径记在 `kit.state`；`runtime/` 里没有 `.bin/dsh` 时按包的 `bin` 写一个 `runtime/dsh` 来跑；collect 打印实际用的 dsh 和本 kit 启动的 dsh 进程。
+  - DSH 打印的界面地址带 `?token=`，以前原样进了报告、扫描还说干净。collect 现在把要打包的文件复制到 `.report/` 里，替换掉 `?token=`、`aio_…` 配对 token 和 `aiorelay_…` 密钥，扫描的也是这些副本；本机日志不动。zstd 压缩的会话文件只扫描不改。
+  - IP 列表带网卡和用途：Tailscale（100.64.0.0/10）、局域网/VPC、Docker/虚拟机网桥、代理 TUN（198.18.0.0/15）、link-local；`server`/`config` 选了网桥或代理地址会提示。
+- 验证：
+  - 中继单测：“慢链路上的接收方不被踢”（2 MB/s 限速代理、12 MB；把检查改回旧逻辑时接收方和被暂停的发送方都被踢）、“不回 pong 的机器两轮后被踢并写明原因”、Tailscale 地址（100.x）的监听和 URL 规则。aio 全部 33 个测试和 oxlint 通过。
+  - 打包后的中继 + 150 KB/s 代理，持续推数据 370 秒（43 MB）不断；旧中继同样条件 59 秒就把接收方踢了。
+  - 真 DSH（`.dshw/run/soak/`）：独立中继，B 直连，A 经限速代理连，A 反复“在这里打开”B。40 KB/s 下旧中继在加载 B 的界面时把 A 踢了；新中继 7 分钟 4 次加载（7 MB）没有断开。150 KB/s 下旧中继也没踢（加载被请求往返限住，平均只有 26 KB/s，队列不深），说明现场的链路比这更慢或更抖。
+  - Linux x64（docker `--platform linux/amd64`，node 24.23、pnpm 11.28.5）：全新安装有 `runtime/node_modules/.bin/dsh`，`start`、`collect`（token 已替换）正常。容器里没有 `ip` 命令时 IP 列表退回 `hostname -I`（没有网卡名）；`ip -4 -o addr` 的解析用 AWS 那台的网卡（ens5、docker0、br-*、tailscale0）伪造输出验证。容器里没法建 tailscale0，所以中继监听 100.x 只靠单测和现场日志（现场 AWS 的中继就监听在 100.82.2.33）。
+  - 没测：真的 DERP 链路；桌面版那一侧（这次 Mac 一侧是命令行 slaver，`.dshw/run/live`）。
