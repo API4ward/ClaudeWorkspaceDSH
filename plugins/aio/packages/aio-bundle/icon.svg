@@ -1,0 +1,10 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M8 11.5L18 6L28 11.5V24.5L18 30L8 24.5V11.5Z" fill="url(#plugin-box)" />
+  <path d="M8 11.5L18 17L28 11.5M18 17V30" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.5" stroke-linejoin="round" />
+  <defs>
+    <linearGradient id="plugin-box" x1="8" y1="6" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9CCBFF" />
+      <stop offset="1" stop-color="#3E58D6" />
+    </linearGradient>
+  </defs>
+</svg>
